@@ -65,9 +65,12 @@ public static class UninstallerEngine
             SystemHelper.DeleteUninstallEntry();
         }
 
+        onProgress?.Invoke(72, "正在清理更新缓存...");
+        SystemHelper.TryDeleteDirectory(InstallConstants.UpdateCacheDir);
+
         if (removeConfig)
         {
-            onProgress?.Invoke(75, "正在删除用户配置文件...");
+            onProgress?.Invoke(80, "正在删除用户配置文件...");
             try
             {
                 if (Directory.Exists(InstallConstants.UserConfigDir))

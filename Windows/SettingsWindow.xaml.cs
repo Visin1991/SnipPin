@@ -39,6 +39,7 @@ public partial class SettingsWindow : Window
         ChkStartWithWindows.IsChecked = c.StartWithWindows;
         ChkShowTrayTips.IsChecked = c.ShowTrayNotifications;
         ChkLeftClickSnip.IsChecked = c.LeftClickTrayToSnip;
+        ChkAutoCheckUpdates.IsChecked = c.AutoCheckUpdates;
         TxtSaveDir.Text = c.SaveDirectory;
         TxtFilePattern.Text = c.FileNamePattern;
         SliderJpegQuality.Value = c.JpegQuality;
@@ -155,6 +156,10 @@ public partial class SettingsWindow : Window
             StartWithWindows = ChkStartWithWindows.IsChecked == true,
             ShowTrayNotifications = ChkShowTrayTips.IsChecked == true,
             LeftClickTrayToSnip = ChkLeftClickSnip.IsChecked == true,
+            AutoCheckUpdates = ChkAutoCheckUpdates.IsChecked == true,
+            IgnoredUpdateVersion = _configService.Config.IgnoredUpdateVersion,
+            UpdateRepoOwner = _configService.Config.UpdateRepoOwner,
+            UpdateRepoName = _configService.Config.UpdateRepoName,
             SaveDirectory = string.IsNullOrWhiteSpace(TxtSaveDir.Text) ? AppConfig.Default.SaveDirectory : TxtSaveDir.Text.Trim(),
             FileNamePattern = string.IsNullOrWhiteSpace(TxtFilePattern.Text) ? AppConfig.Default.FileNamePattern : TxtFilePattern.Text.Trim(),
             JpegQuality = (int)SliderJpegQuality.Value,
@@ -206,6 +211,11 @@ public partial class SettingsWindow : Window
         _reRegisterHotkeys();
         RefreshHotkeyText();
         Close();
+    }
+
+    private void CheckUpdate_Click(object sender, RoutedEventArgs e)
+    {
+        _ = App.CurrentApp.CheckForUpdatesAsync(manual: true);
     }
 
     private void Cancel_Click(object sender, RoutedEventArgs e) => Close();

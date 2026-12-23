@@ -18,8 +18,8 @@
         <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,16">
             <Image Source="pack://application:,,,/Assets/icon.ico" Width="56" Height="56" RenderOptions.BitmapScalingMode="HighQuality"/>
             <StackPanel Margin="14,2,0,0" VerticalAlignment="Center">
-                <TextBlock Text="SnipPin 1.0" FontSize="22" FontWeight="Bold" Foreground="#182030"/>
-                <TextBlock Text="轻量高效的 Windows 截图、标注与贴图工具" FontSize="12.5" Foreground="#5A667C" Margin="0,3,0,0"/>
+                <TextBlock x:Name="TxtAppTitle" Text="SnipPin 1.0.0" FontSize="22" FontWeight="Bold" Foreground="#182030"/>
+                <TextBlock Text="轻量高效的 Windows 截图、标注、录屏与贴图工具" FontSize="12.5" Foreground="#5A667C" Margin="0,3,0,0"/>
             </StackPanel>
         </StackPanel>
 
@@ -59,8 +59,13 @@
             </ScrollViewer>
         </Border>
 
-        <Button Grid.Row="2" Content="确定" HorizontalAlignment="Right" Width="88" Height="32" Margin="0,14,0,0"
-                Background="#1A7BFF" Foreground="White" BorderThickness="0" Cursor="Hand"
-                Click="Close_Click"/>
+        <Grid Grid.Row="2" Margin="0,14,0,0">
+            <Button Content="检查更新" HorizontalAlignment="Left" Width="92" Height="32"
+                    Background="White" Foreground="#1565C0" BorderBrush="#CFD6E4" BorderThickness="1" Cursor="Hand"
+                    Click="CheckUpdate_Click"/>
+            <Button Content="确定" HorizontalAlignment="Right" Width="88" Height="32"
+                    Background="#1A7BFF" Foreground="White" BorderThickness="0" Cursor="Hand"
+                    Click="Close_Click"/>
+        </Grid>
     </Grid>
 </Window>

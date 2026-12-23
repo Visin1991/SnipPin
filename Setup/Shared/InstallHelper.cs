@@ -1,6 +1,7 @@
 using System;
 using System.Diagnostics;
 using System.IO;
+using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Runtime.InteropServices.ComTypes;
 using System.Text;
@@ -13,13 +14,22 @@ public static class InstallConstants
     public const string AppId = "SnipPin";
     public const string AppDisplayName = "SnipPin";
     public const string AppPublisher = "SnipPin";
-    public const string AppVersion = "1.0.0";
     public const string MainExeName = "SnipPin.exe";
     public const string UninstallerExeName = "Uninstall.exe";
     public const string IconFileName = "icon.ico";
 
     public const string UninstallRegistryKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\SnipPin";
     public const string RunRegistryKeyPath = @"SOFTWARE\Microsoft\Windows\CurrentVersion\Run";
+
+    public static string AppVersion
+    {
+        get
+        {
+            var ver = Assembly.GetEntryAssembly()?.GetName().Version;
+            if (ver == null) return "1.0.0";
+            return $"{ver.Major}.{ver.Minor}.{Math.Max(0, ver.Build)}";
+        }
+    }
 
     public static string DefaultInstallDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),
@@ -29,6 +39,10 @@ public static class InstallConstants
     public static string UserConfigDir => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "SnipPin");
+
+    public static string UpdateCacheDir => Path.Combine(
+        Path.GetTempPath(),
+        "SnipPin-Updates");
 
     public static string DesktopShortcutPath => Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.DesktopDirectory),
@@ -45,6 +59,50 @@ public static class InstallConstants
 
 public static class SystemHelper
 {
+    public static (string? InstallDir, string? Version) ReadInstalledInfo(string? customRegistryPath = null)
+    {
+        try
+        {
+            string keyPath = customRegistryPath ?? InstallConstants.UninstallRegistryKeyPath;
+            using var key = Registry.CurrentUser.OpenSubKey(keyPath, writable: false);
+            if (key == null) return (null, null);
+            string? dir = key.GetValue("InstallLocation") as string;
+            string? ver = key.GetValue("DisplayVersion") as string;
+            return (string.IsNullOrWhiteSpace(dir) ? null : dir, string.IsNullOrWhiteSpace(ver) ? null : ver);
+        }
+        catch
+        {
+            return (null, null);
+        }
+    }
+
+    public static bool IsAutoStartEnabled()
+    {
+        try
+        {
+            using var key = Registry.CurrentUser.OpenSubKey(InstallConstants.RunRegistryKeyPath, writable: false);
+            return key?.GetValue(InstallConstants.AppId) is string s && !string.IsNullOrWhiteSpace(s);
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    public static void WaitForProcessExit(int pid, int timeoutMs = 8000)
+    {
+        if (pid <= 0) return;
+        try
+        {
+            using var p = Process.GetProcessById(pid);
+            p.WaitForExit(timeoutMs);
+        }
+        catch
+        {
+            // Process already exited
+        }
+    }
+
     public static void StopRunningSnipPin(string? installDir = null)
     {
         try
@@ -55,14 +113,22 @@ public static class SystemHelper
                 {
                     if (!string.IsNullOrEmpty(installDir))
                     {
-                        string? exe = p.MainModule?.FileName;
-                        if (exe != null && !exe.StartsWith(installDir, StringComparison.OrdinalIgnoreCase))
+                        try
                         {
-                            // Still stop matching process if running SnipPin blocks single-instance mutex
+                            string? exe = p.MainModule?.FileName;
+                            if (exe != null && !exe.StartsWith(installDir, StringComparison.OrdinalIgnoreCase))
+                            {
+                                // Still close matching app instance to release single-instance mutex
+                            }
                         }
+                        catch { }
                     }
-                    p.Kill(entireProcessTree: true);
-                    p.WaitForExit(3000);
+                    try { p.CloseMainWindow(); } catch { }
+                    if (!p.WaitForExit(800))
+                    {
+                        p.Kill(entireProcessTree: true);
+                        p.WaitForExit(3000);
+                    }
                 }
                 catch { }
                 finally { p.Dispose(); }
@@ -108,7 +174,9 @@ public static class SystemHelper
         key.SetValue("NoModify", 1, RegistryValueKind.DWord);
         key.SetValue("NoRepair", 1, RegistryValueKind.DWord);
         key.SetValue("EstimatedSize", (int)Math.Max(1, estimatedSizeBytes / 1024), RegistryValueKind.DWord);
-        key.SetValue("Comments", "轻量高效的 Windows 截图、标注与贴图工具");
+        key.SetValue("URLInfoAbout", "https://github.com/Visin1991/SnipPin");
+        key.SetValue("URLUpdateInfo", "https://github.com/Visin1991/SnipPin/releases");
+        key.SetValue("Comments", "轻量高效的 Windows 截图、标注、录屏与贴图工具");
     }
 
     public static void DeleteUninstallEntry(string? customRegistryPath = null)
@@ -139,6 +207,15 @@ public static class SystemHelper
         try
         {
             if (File.Exists(path)) File.Delete(path);
+        }
+        catch { }
+    }
+
+    public static void TryDeleteDirectory(string dir)
+    {
+        try
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
         }
         catch { }
     }
@@ -183,12 +260,10 @@ public static class SystemHelper
     {
         if (string.IsNullOrWhiteSpace(dir)) return false;
         string full = Path.GetFullPath(dir).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
-        // Never allow deleting a drive root or top-level system folder
         if (full.Length <= 3 || full.Equals(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), StringComparison.OrdinalIgnoreCase))
             return false;
         string? parent = Path.GetDirectoryName(full);
         if (string.IsNullOrEmpty(parent)) return false;
-        // Require the folder to contain SnipPin.exe or Uninstall.exe or be named SnipPin
         string name = Path.GetFileName(full);
         return name.Equals("SnipPin", StringComparison.OrdinalIgnoreCase)
                || File.Exists(Path.Combine(full, InstallConstants.MainExeName))

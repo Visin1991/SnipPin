@@ -24,6 +24,7 @@ public sealed class TrayService : IDisposable
     private readonly Action _onTogglePins;
     private readonly Action _onToggleClickThrough;
     private readonly Action _onOpenSettings;
+    private readonly Action _onCheckUpdates;
     private readonly Action _onOpenAbout;
     private readonly Action _onExit;
     private readonly Icon _icon;
@@ -42,6 +43,7 @@ public sealed class TrayService : IDisposable
         Action onTogglePins,
         Action onToggleClickThrough,
         Action onOpenSettings,
+        Action onCheckUpdates,
         Action onOpenAbout,
         Action onExit)
     {
@@ -58,6 +60,7 @@ public sealed class TrayService : IDisposable
         _onTogglePins = onTogglePins;
         _onToggleClickThrough = onToggleClickThrough;
         _onOpenSettings = onOpenSettings;
+        _onCheckUpdates = onCheckUpdates;
         _onOpenAbout = onOpenAbout;
         _onExit = onExit;
 
@@ -173,6 +176,7 @@ public sealed class TrayService : IDisposable
 
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("偏好设置...", null, (_, _) => _onOpenSettings());
+        menu.Items.Add("检查更新...", null, (_, _) => _onCheckUpdates());
         menu.Items.Add("关于 SnipPin", null, (_, _) => _onOpenAbout());
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("退出", null, (_, _) => _onExit());

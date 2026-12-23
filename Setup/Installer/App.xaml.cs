@@ -22,13 +22,28 @@ public partial class App : Application
         if (silent)
         {
             ShutdownMode = ShutdownMode.OnExplicitShutdown;
+            bool upgradeMode = e.Args.Any(a => a.Equals("--upgrade", StringComparison.OrdinalIgnoreCase));
+            var (existingDir, _) = SystemHelper.ReadInstalledInfo();
+
             string? dirArg = e.Args.FirstOrDefault(a => a.StartsWith("--dir=", StringComparison.OrdinalIgnoreCase));
             string installDir = dirArg != null
                 ? dirArg.Substring("--dir=".Length).Trim('"')
-                : InstallConstants.DefaultInstallDir;
-            bool createDesktop = !e.Args.Any(a => a.Equals("--no-desktop", StringComparison.OrdinalIgnoreCase));
-            bool createStartMenu = !e.Args.Any(a => a.Equals("--no-startmenu", StringComparison.OrdinalIgnoreCase));
-            bool autoStart = e.Args.Any(a => a.Equals("--autostart", StringComparison.OrdinalIgnoreCase));
+                : (upgradeMode && !string.IsNullOrEmpty(existingDir) ? existingDir : InstallConstants.DefaultInstallDir);
+
+            string? waitPidArg = e.Args.FirstOrDefault(a => a.StartsWith("--wait-pid=", StringComparison.OrdinalIgnoreCase));
+            if (waitPidArg != null && int.TryParse(waitPidArg.Substring("--wait-pid=".Length), out int waitPid))
+            {
+                SystemHelper.WaitForProcessExit(waitPid, 8000);
+            }
+
+            bool hasDesktopFlag = e.Args.Any(a => a.Equals("--no-desktop", StringComparison.OrdinalIgnoreCase));
+            bool hasStartMenuFlag = e.Args.Any(a => a.Equals("--no-startmenu", StringComparison.OrdinalIgnoreCase));
+            bool hasAutoStartFlag = e.Args.Any(a => a.Equals("--autostart", StringComparison.OrdinalIgnoreCase));
+            bool hasNoAutoStartFlag = e.Args.Any(a => a.Equals("--no-autostart", StringComparison.OrdinalIgnoreCase));
+
+            bool createDesktop = !hasDesktopFlag && (!upgradeMode || File.Exists(InstallConstants.DesktopShortcutPath));
+            bool createStartMenu = !hasStartMenuFlag && (!upgradeMode || File.Exists(InstallConstants.StartMenuShortcutPath));
+            bool autoStart = hasAutoStartFlag || (!hasNoAutoStartFlag && upgradeMode && SystemHelper.IsAutoStartEnabled());
             bool launchAfter = e.Args.Any(a => a.Equals("--launch", StringComparison.OrdinalIgnoreCase));
             bool skipRegistry = e.Args.Any(a => a.Equals("--no-registry", StringComparison.OrdinalIgnoreCase));
 

@@ -16,6 +16,8 @@ public partial class App : Application
     private SnipOverlayWindow? _activeOverlay;
     private SettingsWindow? _settingsWindow;
     private AboutWindow? _aboutWindow;
+    private UpdateDialog? _updateDialog;
+    private bool _checkingUpdates;
 
     private ScreenRecorderService? _activeRecorder;
     private RecordingBorderWindow? _recordingBorder;
@@ -62,6 +64,7 @@ public partial class App : Application
             onTogglePins: () => PinManager.ToggleAllVisibility(),
             onToggleClickThrough: ToggleClickThroughAll,
             onOpenSettings: OpenSettings,
+            onCheckUpdates: () => _ = CheckForUpdatesAsync(manual: true),
             onOpenAbout: OpenAbout,
             onExit: ExitApp);
 
@@ -98,6 +101,61 @@ public partial class App : Application
                 Dispatcher.BeginInvoke(() => StartSnip(false));
             else if (string.Equals(arg, "--settings", StringComparison.OrdinalIgnoreCase))
                 Dispatcher.BeginInvoke(OpenSettings);
+        }
+
+        // Silent background update check shortly after launch
+        if (ConfigService.Config.AutoCheckUpdates)
+        {
+            _ = System.Threading.Tasks.Task.Run(async () =>
+            {
+                await System.Threading.Tasks.Task.Delay(6000);
+                await Dispatcher.InvokeAsync(() => _ = CheckForUpdatesAsync(manual: false));
+            });
+        }
+    }
+
+    public async System.Threading.Tasks.Task CheckForUpdatesAsync(bool manual)
+    {
+        if (_checkingUpdates)
+        {
+            if (manual) TrayService?.ShowTip("检查更新", "正在检查更新，请稍候...");
+            return;
+        }
+        if (_updateDialog != null)
+        {
+            _updateDialog.Activate();
+            return;
+        }
+
+        _checkingUpdates = true;
+        try
+        {
+            var res = await UpdateService.CheckForUpdatesAsync(ConfigService.Config);
+            if (!res.Success)
+            {
+                if (manual)
+                    System.Windows.MessageBox.Show(res.ErrorMessage ?? "检查更新失败", "SnipPin 检查更新", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
+            }
+
+            if (!res.HasUpdate || res.Latest == null)
+            {
+                if (manual)
+                    System.Windows.MessageBox.Show($"当前已是最新版本（{UpdateService.CurrentVersionTag}）。", "SnipPin 检查更新", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+
+            if (!manual && string.Equals(ConfigService.Config.IgnoredUpdateVersion, res.Latest.DisplayVersion, StringComparison.OrdinalIgnoreCase))
+                return;
+
+            var dlg = new UpdateDialog(res.Latest, ConfigService, ExitApp);
+            _updateDialog = dlg;
+            dlg.Closed += (_, _) => _updateDialog = null;
+            dlg.Show();
+        }
+        finally
+        {
+            _checkingUpdates = false;
         }
     }
 

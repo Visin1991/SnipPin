@@ -53,7 +53,12 @@
   - `C` 取色、`Ctrl+C` 复制、`Ctrl+S` 另存为、`H` 隐藏、`Esc` 关闭
   - 右键菜单支持缩略图模式、始终置顶、鼠标穿透（`Alt+X` / 全局 `Ctrl+Shift+X` 切换）
 
-### 5. 全局热键（可在“偏好设置”自定义）
+### 5. 安装、卸载与自动更新
+- **安装向导 (`SnipPin-Setup.exe`)**：单文件安装程序，默认安装至 `%LocalAppData%\Programs\SnipPin`（无需管理员权限），自动检测已安装版本并支持无损覆盖升级（保留个人配置、快捷方式与自启设置）。
+- **卸载程序 (`Uninstall.exe`)**：注册到 Windows「设置 → 应用 → 已安装的应用」，支持可选删除 `%AppData%\SnipPin` 个人配置，清理更新缓存并在退出后自动删除安装目录。
+- **应用内更新**：通过 GitHub Releases API 检查更新（托盘右键「检查更新...」、偏好设置「立即检查更新」、关于窗口），支持后台静默检查、下载进度展示、SHA-256 校验与一键静默升级重启。
+
+### 6. 全局热键（可在“偏好设置”自定义）
 | 功能 | 默认快捷键 |
 | --- | --- |
 | 截图 | `F1` |
@@ -78,4 +83,4 @@ dotnet build SnipPin.csproj -c Release
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1 -Configuration Release
 ```
 
-构建完成后，安装程序输出在 `dist\SnipPin-Setup\SnipPin-Setup.exe`（内嵌 `Uninstall.exe` 与主程序载荷）。
+构建完成后，单文件安装程序输出在 `dist\SnipPin-Setup.exe`（内嵌单文件 `SnipPin.exe` 与 `Uninstall.exe`，目标机器需安装 .NET 10 Desktop Runtime）。

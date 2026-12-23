@@ -100,6 +100,12 @@ public sealed class AppConfig
     public bool ShowTrayNotifications { get; set; } = true;
     public bool LeftClickTrayToSnip { get; set; } = true;
 
+    // Updates
+    public bool AutoCheckUpdates { get; set; } = true;
+    public string IgnoredUpdateVersion { get; set; } = string.Empty;
+    public string UpdateRepoOwner { get; set; } = "Visin1991";
+    public string UpdateRepoName { get; set; } = "SnipPin";
+
     // Snip
     public bool ShowMagnifier { get; set; } = true;
     public bool AutoDetectWindows { get; set; } = true;

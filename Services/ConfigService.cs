@@ -75,6 +75,11 @@ public sealed class ConfigService
             cfg.RecordFileNamePattern = AppConfig.Default.RecordFileNamePattern;
         if (string.IsNullOrWhiteSpace(cfg.BorderColorHex))
             cfg.BorderColorHex = AppConfig.Default.BorderColorHex;
+        if (string.IsNullOrWhiteSpace(cfg.UpdateRepoOwner))
+            cfg.UpdateRepoOwner = AppConfig.Default.UpdateRepoOwner;
+        if (string.IsNullOrWhiteSpace(cfg.UpdateRepoName))
+            cfg.UpdateRepoName = AppConfig.Default.UpdateRepoName;
+        cfg.IgnoredUpdateVersion ??= string.Empty;
         cfg.HotkeySnip ??= AppConfig.Default.HotkeySnip;
         cfg.HotkeyPin ??= AppConfig.Default.HotkeyPin;
         cfg.HotkeyTogglePins ??= AppConfig.Default.HotkeyTogglePins;

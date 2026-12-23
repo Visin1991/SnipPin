@@ -98,6 +98,10 @@
                         <CheckBox x:Name="ChkStartWithWindows" Content="开机自动启动"/>
                         <CheckBox x:Name="ChkShowTrayTips" Content="显示系统托盘气泡提示"/>
                         <CheckBox x:Name="ChkLeftClickSnip" Content="左键单击托盘图标直接截图（取消则为双击）"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
+                            <CheckBox x:Name="ChkAutoCheckUpdates" Content="启动时自动检查 GitHub Releases 更新" VerticalAlignment="Center" Margin="0,0,14,0"/>
+                            <Button Content="立即检查更新" Style="{StaticResource SecondaryBtn}" Padding="10,3" Click="CheckUpdate_Click"/>
+                        </StackPanel>
 
                         <TextBlock Style="{StaticResource SectionLabel}" Text="保存路径与命名"/>
                         <Grid Margin="0,4">

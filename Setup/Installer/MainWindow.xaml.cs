@@ -11,12 +11,31 @@ namespace SnipPin.Installer;
 public partial class MainWindow : Window
 {
     private bool _finished;
+    private bool _isUpgrade;
     private string _installedDir = InstallConstants.DefaultInstallDir;
 
     public MainWindow()
     {
         InitializeComponent();
-        TxtInstallDir.Text = InstallConstants.DefaultInstallDir;
+        Title = $"SnipPin {InstallConstants.AppVersion} 安装向导";
+
+        var (existingDir, existingVer) = SystemHelper.ReadInstalledInfo();
+        if (!string.IsNullOrEmpty(existingDir))
+        {
+            _isUpgrade = true;
+            _installedDir = existingDir;
+            TxtInstallDir.Text = existingDir;
+            TxtVersionHint.Text = $"检测到已安装 v{existingVer ?? "?"} → 将升级至 v{InstallConstants.AppVersion}";
+            BtnPrimary.Content = "升级安装";
+            ChkDesktop.IsChecked = File.Exists(InstallConstants.DesktopShortcutPath);
+            ChkStartMenu.IsChecked = File.Exists(InstallConstants.StartMenuShortcutPath);
+            ChkAutoStart.IsChecked = SystemHelper.IsAutoStartEnabled();
+        }
+        else
+        {
+            TxtInstallDir.Text = InstallConstants.DefaultInstallDir;
+            TxtVersionHint.Text = $"v{InstallConstants.AppVersion} · 需 .NET 10 Desktop Runtime";
+        }
     }
 
     private void Browse_Click(object sender, RoutedEventArgs e)
@@ -83,7 +102,9 @@ public partial class MainWindow : Window
 
             ProgressPanel.Visibility = Visibility.Collapsed;
             DonePanel.Visibility = Visibility.Visible;
-            TxtDonePath.Text = $"已安装至：{_installedDir}\n也可随时在 Windows「设置 → 应用 → 已安装的应用」中卸载 SnipPin。";
+            TxtDonePath.Text = (_isUpgrade
+                ? $"已成功升级至 v{InstallConstants.AppVersion}：{_installedDir}\n个人配置已完整保留。"
+                : $"已安装至：{_installedDir}\n也可随时在 Windows「设置 → 应用 → 已安装的应用」中卸载 SnipPin。");
             BtnCancel.Visibility = Visibility.Collapsed;
             BtnPrimary.Content = "完成";
             BtnPrimary.IsEnabled = true;
