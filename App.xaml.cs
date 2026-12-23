@@ -1,0 +1,382 @@
+using System;
+using System.IO;
+using System.Threading;
+using System.Windows;
+using System.Windows.Forms;
+using SnipPin.Models;
+using SnipPin.Services;
+using SnipPin.Windows;
+using Application = System.Windows.Application;
+
+namespace SnipPin;
+
+public partial class App : Application
+{
+    private Mutex? _singleInstanceMutex;
+    private SnipOverlayWindow? _activeOverlay;
+    private SettingsWindow? _settingsWindow;
+    private AboutWindow? _aboutWindow;
+
+    private ScreenRecorderService? _activeRecorder;
+    private RecordingBorderWindow? _recordingBorder;
+    private RecordingBarWindow? _recordingBar;
+    private System.Threading.CancellationTokenSource? _countdownCts;
+    private bool _recordingFinalizing;
+
+    public static App CurrentApp => (App)Current;
+
+    public ConfigService ConfigService { get; private set; } = null!;
+    public HistoryService HistoryService { get; private set; } = null!;
+    public PinManager PinManager { get; private set; } = null!;
+    public HotkeyService HotkeyService { get; private set; } = null!;
+    public TrayService TrayService { get; private set; } = null!;
+
+    protected override void OnStartup(StartupEventArgs e)
+    {
+        base.OnStartup(e);
+
+        _singleInstanceMutex = new Mutex(true, @"Local\SnipPin_SingleInstance_Mutex", out bool isNew);
+        if (!isNew)
+        {
+            System.Windows.MessageBox.Show("SnipPin 已在系统托盘运行。\n默认快捷键：F1 截图，F3 贴图。", "SnipPin", MessageBoxButton.OK, MessageBoxImage.Information);
+            Shutdown();
+            return;
+        }
+
+        ConfigService = new ConfigService();
+        HistoryService = new HistoryService(() => ConfigService.Config.MaxHistoryCount);
+        PinManager = new PinManager(ConfigService);
+        HotkeyService = new HotkeyService();
+
+        TrayService = new TrayService(
+            ConfigService,
+            HistoryService,
+            PinManager,
+            onSnip: () => StartSnip(quickSave: false),
+            onQuickSave: () => StartSnip(quickSave: true),
+            onRecordVideo: () => ToggleOrStartRecord(RecordFormat.Mp4),
+            onRecordGif: () => ToggleOrStartRecord(RecordFormat.Gif),
+            onStopRecording: () => _ = StopRecordingAsync(),
+            isRecording: () => _activeRecorder != null || _countdownCts != null,
+            onPin: PinFromClipboard,
+            onTogglePins: () => PinManager.ToggleAllVisibility(),
+            onToggleClickThrough: ToggleClickThroughAll,
+            onOpenSettings: OpenSettings,
+            onOpenAbout: OpenAbout,
+            onExit: ExitApp);
+
+        RegisterGlobalHotkeys();
+
+        DispatcherUnhandledException += (_, args) =>
+        {
+            args.Handled = true;
+            TrayService?.ShowTip("SnipPin 运行提示", args.Exception.Message, ToolTipIcon.Warning);
+        };
+
+        var cfg = ConfigService.Config;
+        if (HotkeyService.RegistrationFailures.Count > 0)
+        {
+            TrayService.ShowTip(
+                "部分热键被占用",
+                string.Join("、", HotkeyService.RegistrationFailures) + "\n可在偏好设置中修改热键。",
+                ToolTipIcon.Warning,
+                4000);
+        }
+        else
+        {
+            TrayService.ShowTip(
+                "SnipPin 已就绪",
+                $"{cfg.HotkeySnip.ToDisplayString()} 截图 · {cfg.HotkeyRecordVideo.ToDisplayString()} 录视频 · {cfg.HotkeyRecordGif.ToDisplayString()} 录 GIF · {cfg.HotkeyPin.ToDisplayString()} 贴图",
+                ToolTipIcon.Info,
+                3000);
+        }
+
+        // Optional command-line quick trigger (e.g., --snip or --settings)
+        foreach (string arg in e.Args)
+        {
+            if (string.Equals(arg, "--snip", StringComparison.OrdinalIgnoreCase))
+                Dispatcher.BeginInvoke(() => StartSnip(false));
+            else if (string.Equals(arg, "--settings", StringComparison.OrdinalIgnoreCase))
+                Dispatcher.BeginInvoke(OpenSettings);
+        }
+    }
+
+    public void RegisterGlobalHotkeys()
+    {
+        HotkeyService.UnregisterAll();
+        var cfg = ConfigService.Config;
+        HotkeyService.Register("截图", cfg.HotkeySnip, () => Dispatcher.BeginInvoke(() => StartSnip(false)));
+        HotkeyService.Register("快速截图保存", cfg.HotkeyQuickSave, () => Dispatcher.BeginInvoke(() => StartSnip(true)));
+        HotkeyService.Register("录制视频 (MP4)", cfg.HotkeyRecordVideo, () => Dispatcher.BeginInvoke(() => ToggleOrStartRecord(RecordFormat.Mp4)));
+        HotkeyService.Register("录制 GIF", cfg.HotkeyRecordGif, () => Dispatcher.BeginInvoke(() => ToggleOrStartRecord(RecordFormat.Gif)));
+        HotkeyService.Register("贴图", cfg.HotkeyPin, () => Dispatcher.BeginInvoke(PinFromClipboard));
+        HotkeyService.Register("显示/隐藏贴图", cfg.HotkeyTogglePins, () => Dispatcher.BeginInvoke(() => PinManager.ToggleAllVisibility()));
+        HotkeyService.Register("切换鼠标穿透", cfg.HotkeyToggleClickThrough, () => Dispatcher.BeginInvoke(ToggleClickThroughAll));
+    }
+
+    public void ToggleOrStartRecord(RecordFormat format)
+    {
+        if (_activeRecorder != null || _countdownCts != null)
+        {
+            _ = StopRecordingAsync();
+            return;
+        }
+        StartSnip(quickSave: false, recordMode: format);
+    }
+
+    public void StartSnip(bool quickSave, RecordFormat? recordMode = null)
+    {
+        if (_activeOverlay != null)
+        {
+            _activeOverlay.Activate();
+            return;
+        }
+
+        var snapshot = ScreenCaptureService.CaptureVirtualScreen();
+        var detector = new WindowDetectorService();
+        if (ConfigService.Config.AutoDetectWindows)
+            detector.Snapshot(snapshot.VirtualBounds, ConfigService.Config.AutoDetectChildControls);
+
+        var overlay = new SnipOverlayWindow(snapshot, detector, ConfigService.Config, HistoryService, quickSave, recordMode);
+        _activeOverlay = overlay;
+        overlay.Closed += (_, _) =>
+        {
+            _activeOverlay = null;
+            var res = overlay.Result;
+            if (res == null) return;
+
+            switch (res.Action)
+            {
+                case SnipAction.Pin when res.Image != null:
+                    PinManager.PinImageExact(res.Image, res.ScreenRect, "截图贴图");
+                    break;
+                case SnipAction.RecordVideo:
+                    _ = BeginRecordingAsync(res.ScreenRect, RecordFormat.Mp4);
+                    break;
+                case SnipAction.RecordGif:
+                    _ = BeginRecordingAsync(res.ScreenRect, RecordFormat.Gif);
+                    break;
+                case SnipAction.Copy when !string.IsNullOrEmpty(res.SavedPath):
+                    TrayService.ShowTip("已复制并自动保存", Path.GetFileName(res.SavedPath));
+                    break;
+                case SnipAction.Save when !string.IsNullOrEmpty(res.SavedPath):
+                    TrayService.ShowTip("截图已保存", res.SavedPath);
+                    break;
+                case SnipAction.CopyColor when !string.IsNullOrEmpty(res.SavedPath):
+                    TrayService.ShowTip("色值已复制", res.SavedPath);
+                    break;
+            }
+        };
+        overlay.Show();
+    }
+
+    private async System.Threading.Tasks.Task BeginRecordingAsync(PixelRect screenRect, RecordFormat format)
+    {
+        if (_activeRecorder != null || _countdownCts != null || _recordingFinalizing)
+            return;
+
+        // Normalize even dimensions for H.264 MP4
+        int w = format == RecordFormat.Mp4 ? Math.Max(4, screenRect.Width & ~1) : Math.Max(4, screenRect.Width);
+        int h = format == RecordFormat.Mp4 ? Math.Max(4, screenRect.Height & ~1) : Math.Max(4, screenRect.Height);
+        var normalized = new PixelRect(screenRect.X, screenRect.Y, w, h);
+
+        _recordingBorder = new RecordingBorderWindow(normalized);
+        _recordingBar = new RecordingBarWindow(
+            normalized,
+            format,
+            onPauseToggle: ToggleRecordingPause,
+            onStop: () => _ = StopRecordingAsync(),
+            onCancel: () => _ = CancelRecordingAsync());
+
+        _recordingBorder.Show();
+        _recordingBar.Show();
+
+        int countdown = ConfigService.Config.RecordCountdownSeconds;
+        if (countdown > 0)
+        {
+            _countdownCts = new CancellationTokenSource();
+            var token = _countdownCts.Token;
+            _recordingBorder.SetCountdown(true);
+            try
+            {
+                for (int s = countdown; s >= 1; s--)
+                {
+                    _recordingBar.ShowCountdown(s);
+                    await System.Threading.Tasks.Task.Delay(1000, token);
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                _countdownCts?.Dispose();
+                _countdownCts = null;
+                CloseRecordingChrome();
+                return;
+            }
+            _countdownCts?.Dispose();
+            _countdownCts = null;
+            _recordingBorder.SetCountdown(false);
+        }
+
+        string ext = format == RecordFormat.Gif ? ".gif" : ".mp4";
+        string outputPath = ConfigService.BuildRecordFilePath(ext);
+        var recorder = new ScreenRecorderService(normalized, format, outputPath, ConfigService.Config);
+        _activeRecorder = recorder;
+        _recordingBar.AttachRecorder(recorder);
+        recorder.Start();
+    }
+
+    private void ToggleRecordingPause()
+    {
+        if (_activeRecorder == null) return;
+        _activeRecorder.TogglePause();
+        bool paused = _activeRecorder.IsPaused;
+        _recordingBorder?.SetPaused(paused);
+        _recordingBar?.SetPaused(paused);
+    }
+
+    private async System.Threading.Tasks.Task StopRecordingAsync()
+    {
+        if (_countdownCts != null)
+        {
+            _countdownCts.Cancel();
+            return;
+        }
+        if (_activeRecorder == null || _recordingFinalizing)
+            return;
+
+        _recordingFinalizing = true;
+        var recorder = _activeRecorder;
+        _recordingBar?.ShowSaving();
+
+        RecordResult result;
+        try
+        {
+            result = await recorder.StopAsync();
+        }
+        finally
+        {
+            recorder.Dispose();
+            _activeRecorder = null;
+            _recordingFinalizing = false;
+            CloseRecordingChrome();
+        }
+
+        if (result.Cancelled)
+        {
+            TrayService.ShowTip("录制已取消", "临时文件已清理", ToolTipIcon.Info, 1800);
+            return;
+        }
+
+        if (!result.Success)
+        {
+            TrayService.ShowTip("录制失败", result.ErrorMessage ?? "未知错误", ToolTipIcon.Error, 3500);
+            return;
+        }
+
+        if (ConfigService.Config.CopyFileAfterRecord)
+            RecordingDoneWindow.CopyFileToClipboard(result.OutputPath);
+
+        var done = new RecordingDoneWindow(result);
+        done.Show();
+    }
+
+    private async System.Threading.Tasks.Task CancelRecordingAsync()
+    {
+        if (_countdownCts != null)
+        {
+            _countdownCts.Cancel();
+            return;
+        }
+        if (_activeRecorder == null || _recordingFinalizing)
+            return;
+
+        _recordingFinalizing = true;
+        var recorder = _activeRecorder;
+        try
+        {
+            await recorder.CancelAsync();
+        }
+        finally
+        {
+            recorder.Dispose();
+            _activeRecorder = null;
+            _recordingFinalizing = false;
+            CloseRecordingChrome();
+        }
+        TrayService.ShowTip("录制已取消", "录制内容已丢弃", ToolTipIcon.Info, 1800);
+    }
+
+    private void CloseRecordingChrome()
+    {
+        try { _recordingBar?.Close(); } catch { }
+        try { _recordingBorder?.Close(); } catch { }
+        _recordingBar = null;
+        _recordingBorder = null;
+    }
+
+    private void PinFromClipboard()
+    {
+        if (!PinManager.PinFromClipboard(out string msg))
+            TrayService.ShowTip("贴图提示", msg, ToolTipIcon.Info);
+    }
+
+    private void ToggleClickThroughAll()
+    {
+        PinManager.ToggleClickThroughAll();
+        TrayService.ShowTip("鼠标穿透", PinManager.HasClickThrough ? "所有贴图已设为鼠标穿透" : "已恢复所有贴图鼠标操作");
+    }
+
+    private void OpenSettings()
+    {
+        if (_settingsWindow != null)
+        {
+            _settingsWindow.Activate();
+            return;
+        }
+        _settingsWindow = new SettingsWindow(ConfigService, HotkeyService, RegisterGlobalHotkeys);
+        _settingsWindow.Closed += (_, _) => _settingsWindow = null;
+        _settingsWindow.Show();
+    }
+
+    private void OpenAbout()
+    {
+        if (_aboutWindow != null)
+        {
+            _aboutWindow.Activate();
+            return;
+        }
+        _aboutWindow = new AboutWindow();
+        _aboutWindow.Closed += (_, _) => _aboutWindow = null;
+        _aboutWindow.Show();
+    }
+
+    private bool _exiting;
+
+    private void ExitApp()
+    {
+        if (_exiting) return;
+        _exiting = true;
+        _countdownCts?.Cancel();
+        CloseRecordingChrome();
+        _activeRecorder?.Dispose();
+        _activeRecorder = null;
+        PinManager?.CloseAll();
+        TrayService?.Dispose();
+        HotkeyService?.Dispose();
+        try { _singleInstanceMutex?.ReleaseMutex(); } catch { }
+        _singleInstanceMutex?.Dispose();
+        _singleInstanceMutex = null;
+        Shutdown();
+    }
+
+    protected override void OnExit(ExitEventArgs e)
+    {
+        if (!_exiting)
+        {
+            TrayService?.Dispose();
+            HotkeyService?.Dispose();
+            _singleInstanceMutex?.Dispose();
+        }
+        base.OnExit(e);
+    }
+}

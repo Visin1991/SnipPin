@@ -1,0 +1,32 @@
+# Build outputs
+[Bb]in/
+[Oo]bj/
+dist/
+out/
+
+# Generated installer payload (rebuilt by build-installer.ps1)
+Setup/Installer/payload.zip
+
+# Visual Studio / JetBrains / VS Code
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+*.userosscache
+*.sln.docstates
+*.cache
+*.rsuser
+
+# Debug / temp artifacts
+*.pdb
+*.log
+*.tmp
+*.bak
+*.swp
+*~
+
+# OS files
+Thumbs.db
+Desktop.ini
+.DS_Store

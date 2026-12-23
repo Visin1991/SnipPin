@@ -1,0 +1,400 @@
+<Window x:Class="SnipPin.Windows.SnipOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:controls="clr-namespace:SnipPin.Controls"
+        Title="SnipPin Overlay"
+        WindowStyle="None"
+        AllowsTransparency="False"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Topmost="True"
+        Background="Black"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True"
+        FocusVisualStyle="{x:Null}">
+
+    <Window.Resources>
+        <Style x:Key="ToolBtn" TargetType="Button">
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Margin" Value="1,0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#E6ECF5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5"
+                                BorderThickness="1"
+                                BorderBrush="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2AFFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#40FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.35"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="ToolToggle" TargetType="ToggleButton">
+            <Setter Property="Width" Value="32"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Margin" Value="1,0"/>
+            <Setter Property="Padding" Value="0"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Foreground" Value="#E6ECF5"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd"
+                                Background="{TemplateBinding Background}"
+                                CornerRadius="5"
+                                BorderThickness="1"
+                                BorderBrush="Transparent">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#26FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2A8CFF"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="#60B3FF"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Grid x:Name="RootGrid" ClipToBounds="True" Background="Black">
+        <!-- 1:1 physical pixel layer (inverse-scaled by monitor DPI so screenshot is pixel-sharp) -->
+        <Canvas x:Name="PixelCanvas" HorizontalAlignment="Left" VerticalAlignment="Top">
+            <Image x:Name="BgImage"
+                   RenderOptions.BitmapScalingMode="NearestNeighbor"
+                   SnapsToDevicePixels="True"/>
+
+            <!-- Dark dim mask with cut-out hole for selection -->
+            <Path x:Name="MaskPath" Fill="#73000000" IsHitTestVisible="False"/>
+
+            <!-- Annotated selection surface -->
+            <controls:AnnotationSurface x:Name="AnnotationLayer"
+                                        Visibility="Collapsed"
+                                        IsHitTestVisible="False"/>
+
+            <!-- Hover auto-detected window highlight -->
+            <Rectangle x:Name="HoverRect"
+                       Visibility="Collapsed"
+                       Stroke="#20A0FF"
+                       StrokeThickness="3"
+                       Fill="#1420A0FF"
+                       IsHitTestVisible="False"/>
+
+            <!-- Selection border & handles -->
+            <Rectangle x:Name="SelectionBorder"
+                       Visibility="Collapsed"
+                       Stroke="#20A0FF"
+                       StrokeThickness="2"
+                       Fill="Transparent"
+                       IsHitTestVisible="False"/>
+
+            <Canvas x:Name="HandlesCanvas" Visibility="Collapsed" IsHitTestVisible="False"/>
+
+            <!-- Inline text annotation editor -->
+            <TextBox x:Name="InlineTextEditor"
+                     Visibility="Collapsed"
+                     AcceptsReturn="True"
+                     Background="#33000000"
+                     BorderBrush="#20A0FF"
+                     BorderThickness="1.5"
+                     Padding="4,2"
+                     MinWidth="60"
+                     MinHeight="28"
+                     CaretBrush="White"
+                     FontFamily="Microsoft YaHei UI"
+                     TextWrapping="NoWrap"
+                     VerticalScrollBarVisibility="Disabled"
+                     HorizontalScrollBarVisibility="Disabled"
+                     KeyDown="InlineTextEditor_KeyDown"
+                     LostFocus="InlineTextEditor_LostFocus"/>
+        </Canvas>
+
+        <!-- DPI-aware crisp UI overlay layer -->
+        <Canvas x:Name="UiCanvas" HorizontalAlignment="Stretch" VerticalAlignment="Stretch" IsHitTestVisible="True">
+
+            <!-- Selection Dimension Pill -->
+            <Border x:Name="SizeBadge"
+                    Visibility="Collapsed"
+                    Background="#E6161920"
+                    BorderBrush="#40FFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="4"
+                    Padding="7,2"
+                    IsHitTestVisible="False">
+                <TextBlock x:Name="SizeBadgeText"
+                           Foreground="White"
+                           FontFamily="Consolas"
+                           FontSize="12"
+                           FontWeight="SemiBold"
+                           Text="0 × 0"/>
+            </Border>
+
+            <!-- History indicator badge -->
+            <Border x:Name="HistoryBadge"
+                    Visibility="Collapsed"
+                    Background="#E6161920"
+                    BorderBrush="#4020A0FF"
+                    BorderThickness="1"
+                    CornerRadius="5"
+                    Padding="10,4"
+                    IsHitTestVisible="False">
+                <TextBlock x:Name="HistoryBadgeText"
+                           Foreground="#BCE0FF"
+                           FontFamily="Microsoft YaHei UI"
+                           FontSize="12"/>
+            </Border>
+
+            <!-- Magnifier & Color Picker Panel -->
+            <Border x:Name="MagnifierPanel"
+                    Visibility="Collapsed"
+                    Width="172"
+                    Background="#F2171A21"
+                    BorderBrush="#4DFFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="6"
+                    IsHitTestVisible="False">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.45" Color="Black"/>
+                </Border.Effect>
+                <StackPanel>
+                    <Grid Width="170" Height="112" ClipToBounds="True">
+                        <Border CornerRadius="5,5,0,0" Background="#111">
+                            <Image x:Name="MagImage"
+                                   Width="170" Height="112"
+                                   Stretch="UniformToFill"
+                                   RenderOptions.BitmapScalingMode="NearestNeighbor"/>
+                        </Border>
+                        <!-- Subtle pixel crosshair -->
+                        <Rectangle Width="170" Height="2" VerticalAlignment="Center" Fill="#8820A0FF"/>
+                        <Rectangle Width="2" Height="112" HorizontalAlignment="Center" Fill="#8820A0FF"/>
+                        <Rectangle Width="12" Height="12" Stroke="White" StrokeThickness="1.2" Fill="Transparent"
+                                   HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                    </Grid>
+                    <StackPanel Margin="8,6,8,7">
+                        <TextBlock x:Name="MagCoordText"
+                                   Foreground="#E8EEF6"
+                                   FontFamily="Consolas"
+                                   FontSize="11.5"
+                                   Text="POS: 0, 0"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,3,0,0">
+                            <Border x:Name="MagColorSwatch"
+                                    Width="13" Height="13"
+                                    CornerRadius="2"
+                                    BorderBrush="#88FFFFFF"
+                                    BorderThickness="1"
+                                    Margin="0,0,6,0"
+                                    VerticalAlignment="Center"/>
+                            <TextBlock x:Name="MagColorText"
+                                       Foreground="#75C8FF"
+                                       FontFamily="Consolas"
+                                       FontSize="11.5"
+                                       FontWeight="SemiBold"
+                                       VerticalAlignment="Center"
+                                       Text="#000000"/>
+                        </StackPanel>
+                        <TextBlock x:Name="MagHintText"
+                                   Foreground="#9BA6B8"
+                                   FontFamily="Microsoft YaHei UI"
+                                   FontSize="10"
+                                   Margin="0,4,0,0"
+                                   Text="C 复制色值 · Shift 切换格式"/>
+                    </StackPanel>
+                </StackPanel>
+            </Border>
+
+            <!-- Main Floating Annotation & Action Toolbar -->
+            <Border x:Name="FloatingToolbar"
+                    Visibility="Collapsed"
+                    Background="#F01B1E26"
+                    BorderBrush="#3DFFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="8"
+                    Padding="5,4">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="16" ShadowDepth="4" Opacity="0.5" Color="Black"/>
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Tools -->
+                    <ToggleButton x:Name="BtnRect" Style="{StaticResource ToolToggle}" ToolTip="矩形 (1 / R)" Click="ToolButton_Click" Tag="Rectangle">
+                        <Rectangle Width="15" Height="11" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.7" RadiusX="1.5" RadiusY="1.5"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnEllipse" Style="{StaticResource ToolToggle}" ToolTip="椭圆 (2 / O)" Click="ToolButton_Click" Tag="Ellipse">
+                        <Ellipse Width="15" Height="12" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.7"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnLine" Style="{StaticResource ToolToggle}" ToolTip="直线 (3 / L)" Click="ToolButton_Click" Tag="Line">
+                        <Path Data="M 2,14 L 15,2" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnArrow" Style="{StaticResource ToolToggle}" ToolTip="箭头 (4 / Q)" Click="ToolButton_Click" Tag="Arrow">
+                        <Path Data="M 2,14 L 14,2 M 7,2 L 14,2 L 14,9" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.8" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnBrush" Style="{StaticResource ToolToggle}" ToolTip="画笔 (5 / P)" Click="ToolButton_Click" Tag="Brush">
+                        <Path Data="M 3,14 L 6,13 L 14,5 C 15,4 14,2 12,3 L 4,11 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.5" StrokeLineJoin="Round"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnMarker" Style="{StaticResource ToolToggle}" ToolTip="荧光笔 (6 / H)" Click="ToolButton_Click" Tag="Marker">
+                        <Path Data="M 3,12 L 11,4 L 14,7 L 6,15 L 2,15 Z" Fill="#88FFE066" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.3" StrokeLineJoin="Round"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnText" Style="{StaticResource ToolToggle}" ToolTip="文字 (7 / T)" Click="ToolButton_Click" Tag="Text">
+                        <TextBlock Text="T" FontFamily="Georgia" FontWeight="Bold" FontSize="15" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnMosaic" Style="{StaticResource ToolToggle}" ToolTip="马赛克 (8 / M)" Click="ToolButton_Click" Tag="Mosaic">
+                        <Grid Width="14" Height="14">
+                            <Grid.RowDefinitions><RowDefinition/><RowDefinition/><RowDefinition/></Grid.RowDefinitions>
+                            <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                            <Rectangle Grid.Row="0" Grid.Column="0" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Opacity="0.95"/>
+                            <Rectangle Grid.Row="0" Grid.Column="1" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Opacity="0.3"/>
+                            <Rectangle Grid.Row="0" Grid.Column="2" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Opacity="0.75"/>
+                            <Rectangle Grid.Row="1" Grid.Column="0" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Opacity="0.35"/>
+                            <Rectangle Grid.Row="1" Grid.Column="1" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Opacity="0.95"/>
+                            <Rectangle Grid.Row="1" Grid.Column="2" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Opacity="0.4"/>
+                            <Rectangle Grid.Row="2" Grid.Column="0" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Opacity="0.8"/>
+                            <Rectangle Grid.Row="2" Grid.Column="1" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Opacity="0.35"/>
+                            <Rectangle Grid.Row="2" Grid.Column="2" Fill="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" Opacity="0.95"/>
+                        </Grid>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnBlur" Style="{StaticResource ToolToggle}" ToolTip="模糊 (9 / B)" Click="ToolButton_Click" Tag="Blur">
+                        <Path Data="M 8,2 C 11,6 13,8.5 13,11 C 13,13.8 10.8,15.5 8,15.5 C 5.2,15.5 3,13.8 3,11 C 3,8.5 5,6 8,2 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.5" Fill="#44FFFFFF"/>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnStep" Style="{StaticResource ToolToggle}" ToolTip="序号标注 (N)" Click="ToolButton_Click" Tag="Step">
+                        <Border Width="17" Height="17" CornerRadius="9" BorderBrush="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" BorderThickness="1.6">
+                            <TextBlock Text="1" FontSize="10.5" FontWeight="Bold" HorizontalAlignment="Center" VerticalAlignment="Center" Margin="0,-0.5,0,0" Foreground="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}"/>
+                        </Border>
+                    </ToggleButton>
+                    <ToggleButton x:Name="BtnEraser" Style="{StaticResource ToolToggle}" ToolTip="橡皮擦 (E，点击标注删除)" Click="ToolButton_Click" Tag="Eraser">
+                        <Path Data="M 3,11 L 9,4 L 14,9 L 8,15 L 4,15 Z M 7,15 L 14,15" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=ToggleButton}}" StrokeThickness="1.5" StrokeLineJoin="Round" StrokeEndLineCap="Round"/>
+                    </ToggleButton>
+
+                    <!-- Divider -->
+                    <Rectangle Width="1" Height="20" Fill="#30FFFFFF" Margin="6,0"/>
+
+                    <!-- Undo / Redo -->
+                    <Button x:Name="BtnUndo" Style="{StaticResource ToolBtn}" ToolTip="撤销 (Ctrl+Z)" Click="BtnUndo_Click">
+                        <Path Data="M 6,4 L 2,8 L 6,12 M 2,8 L 11,8 C 13.5,8 14.5,10 14.5,12 C 14.5,13 14,14 13,14.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                    </Button>
+                    <Button x:Name="BtnRedo" Style="{StaticResource ToolBtn}" ToolTip="重做 (Ctrl+Y)" Click="BtnRedo_Click">
+                        <Path Data="M 10,4 L 14,8 L 10,12 M 14,8 L 5,8 C 2.5,8 1.5,10 1.5,12 C 1.5,13 2,14 3,14.5" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.6" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                    </Button>
+
+                    <!-- Divider -->
+                    <Rectangle Width="1" Height="20" Fill="#30FFFFFF" Margin="6,0"/>
+
+                    <!-- Primary Actions -->
+                    <Button x:Name="BtnRecVideo" Style="{StaticResource ToolBtn}" Width="40" ToolTip="录制选中区域为 MP4 视频 (V)" Click="BtnRecVideo_Click" Foreground="#FF7A7A">
+                        <Border BorderBrush="#CCFF5E5E" BorderThickness="1.2" CornerRadius="3.5" Padding="4,1">
+                            <TextBlock Text="MP4" FontFamily="Consolas" FontSize="9.5" FontWeight="Bold" Foreground="#FF8C8C"/>
+                        </Border>
+                    </Button>
+                    <Button x:Name="BtnRecGif" Style="{StaticResource ToolBtn}" Width="38" ToolTip="录制选中区域为 GIF 动图 (G)" Click="BtnRecGif_Click" Foreground="#C89CFF">
+                        <Border BorderBrush="#CCC07CFF" BorderThickness="1.2" CornerRadius="3.5" Padding="4,1">
+                            <TextBlock Text="GIF" FontFamily="Consolas" FontSize="9.5" FontWeight="Bold" Foreground="#D2A8FF"/>
+                        </Border>
+                    </Button>
+                    <Rectangle Width="1" Height="18" Fill="#26FFFFFF" Margin="4,0"/>
+                    <Button x:Name="BtnPin" Style="{StaticResource ToolBtn}" ToolTip="贴图到桌面 (Ctrl+T / F3)" Click="BtnPin_Click" Foreground="#5EC8FF">
+                        <Path Data="M 6,2 L 12,2 L 11,7 L 14,10 L 9.5,10 L 9.5,15.5 L 8.5,15.5 L 8.5,10 L 4,10 L 7,7 Z" Fill="#5EC8FF" Stretch="Uniform" Width="15" Height="15"/>
+                    </Button>
+                    <Button x:Name="BtnSave" Style="{StaticResource ToolBtn}" ToolTip="保存截图 (Ctrl+S)" Click="BtnSave_Click">
+                        <Path Data="M 3,2 L 12,2 L 14,4 L 14,14 L 2,14 L 2,3 Z M 5,2 L 5,6 L 11,6 L 11,2 M 5,10 L 11,10 L 11,14 L 5,14 Z" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.4" StrokeLineJoin="Round"/>
+                    </Button>
+                    <Button x:Name="BtnCancel" Style="{StaticResource ToolBtn}" ToolTip="取消 (Esc)" Click="BtnCancel_Click" Foreground="#FF7A7A">
+                        <Path Data="M 3,3 L 13,13 M 13,3 L 3,13" Stroke="#FF7A7A" StrokeThickness="2" StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Button>
+                    <Button x:Name="BtnCopy" Style="{StaticResource ToolBtn}" ToolTip="完成并复制 (Enter / Ctrl+C / 双击)" Click="BtnCopy_Click" Foreground="#5CE08C" Width="36">
+                        <Path Data="M 2,9 L 6.5,13.5 L 15,4" Stroke="#5CE08C" StrokeThickness="2.3" StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"/>
+                    </Button>
+                </StackPanel>
+            </Border>
+
+            <!-- Style Sub-Toolbar (Thickness, Fill, Font size, Color palette) -->
+            <Border x:Name="SubToolbar"
+                    Visibility="Collapsed"
+                    Background="#F01B1E26"
+                    BorderBrush="#3DFFFFFF"
+                    BorderThickness="1"
+                    CornerRadius="7"
+                    Padding="8,5">
+                <Border.Effect>
+                    <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.45" Color="Black"/>
+                </Border.Effect>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                    <!-- Stroke / size dots -->
+                    <StackPanel x:Name="SizePanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+
+                    <!-- Fill / Bold toggles -->
+                    <ToggleButton x:Name="BtnFill"
+                                  Visibility="Collapsed"
+                                  Width="44" Height="24" Margin="6,0,0,0"
+                                  Content="填充"
+                                  FontSize="11.5"
+                                  Foreground="#DCE4F0"
+                                  Background="#22FFFFFF"
+                                  BorderThickness="0"
+                                  Cursor="Hand"
+                                  Focusable="False"
+                                  Click="BtnFill_Click"/>
+                    <ToggleButton x:Name="BtnBold"
+                                  Visibility="Collapsed"
+                                  Width="26" Height="24" Margin="6,0,0,0"
+                                  Content="B"
+                                  FontWeight="Bold"
+                                  FontSize="13"
+                                  Foreground="#DCE4F0"
+                                  Background="#22FFFFFF"
+                                  BorderThickness="0"
+                                  Cursor="Hand"
+                                  Focusable="False"
+                                  Click="BtnBold_Click"/>
+
+                    <Rectangle x:Name="SubDivider" Width="1" Height="18" Fill="#30FFFFFF" Margin="8,0"/>
+
+                    <!-- Preset Colors -->
+                    <StackPanel x:Name="ColorPanel" Orientation="Horizontal" VerticalAlignment="Center"/>
+                </StackPanel>
+            </Border>
+
+            <!-- Transient Toast Notification -->
+            <Border x:Name="ToastBorder"
+                    Visibility="Collapsed"
+                    Background="#E8151922"
+                    BorderBrush="#5020A0FF"
+                    BorderThickness="1"
+                    CornerRadius="16"
+                    Padding="16,7"
+                    IsHitTestVisible="False">
+                <TextBlock x:Name="ToastText"
+                           Foreground="White"
+                           FontFamily="Microsoft YaHei UI"
+                           FontSize="13"
+                           FontWeight="Medium"/>
+            </Border>
+        </Canvas>
+    </Grid>
+</Window>

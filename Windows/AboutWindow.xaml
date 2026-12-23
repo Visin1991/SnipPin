@@ -1,0 +1,66 @@
+<Window x:Class="SnipPin.Windows.AboutWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="关于 SnipPin"
+        Width="480" Height="460"
+        WindowStartupLocation="CenterScreen"
+        ResizeMode="NoResize"
+        Background="#F6F7FB"
+        FontFamily="Microsoft YaHei UI">
+
+    <Grid Margin="22">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="Auto"/>
+            <RowDefinition Height="*"/>
+            <RowDefinition Height="Auto"/>
+        </Grid.RowDefinitions>
+
+        <StackPanel Grid.Row="0" Orientation="Horizontal" Margin="0,0,0,16">
+            <Image Source="pack://application:,,,/Assets/icon.ico" Width="56" Height="56" RenderOptions.BitmapScalingMode="HighQuality"/>
+            <StackPanel Margin="14,2,0,0" VerticalAlignment="Center">
+                <TextBlock Text="SnipPin 1.0" FontSize="22" FontWeight="Bold" Foreground="#182030"/>
+                <TextBlock Text="轻量高效的 Windows 截图、标注与贴图工具" FontSize="12.5" Foreground="#5A667C" Margin="0,3,0,0"/>
+            </StackPanel>
+        </StackPanel>
+
+        <Border Grid.Row="1" Background="White" BorderBrush="#DDE2EC" BorderThickness="1" CornerRadius="8" Padding="14">
+            <ScrollViewer VerticalScrollBarVisibility="Auto">
+                <StackPanel>
+                    <TextBlock Text="常用快捷键速查" FontSize="13.5" FontWeight="SemiBold" Foreground="#182030" Margin="0,0,0,8"/>
+
+                    <TextBlock FontSize="12.5" Foreground="#2E384B" LineHeight="24">
+                        <Run FontWeight="SemiBold" Foreground="#1565C0">F1</Run><Run> — 开始截图（自动识别窗口/子控件，工具栏可一键转录屏）</Run><LineBreak/>
+                        <Run FontWeight="SemiBold" Foreground="#1565C0">Ctrl + Shift + R</Run><Run> — 区域录制视频 (MP4 / H.264) / 再次按下停止</Run><LineBreak/>
+                        <Run FontWeight="SemiBold" Foreground="#1565C0">Ctrl + Shift + G</Run><Run> — 区域录制 GIF 动图 / 再次按下停止</Run><LineBreak/>
+                        <Run FontWeight="SemiBold" Foreground="#1565C0">F3</Run><Run> — 从剪贴板贴图（图片 / 文件 / 颜色代码 / 文本便签）</Run><LineBreak/>
+                        <Run FontWeight="SemiBold" Foreground="#1565C0">Shift + F3</Run><Run> — 显示 / 隐藏全部贴图</Run><LineBreak/>
+                        <Run FontWeight="SemiBold" Foreground="#1565C0">Ctrl + Shift + S</Run><Run> — 快速截图并保存到默认目录</Run><LineBreak/>
+                        <Run FontWeight="SemiBold" Foreground="#1565C0">Ctrl + Shift + X</Run><Run> — 切换全部贴图鼠标穿透</Run>
+                    </TextBlock>
+
+                    <TextBlock Text="截图界面" FontSize="13" FontWeight="SemiBold" Foreground="#182030" Margin="0,12,0,4"/>
+                    <TextBlock FontSize="12.5" Foreground="#2E384B" LineHeight="23">
+                        <Run>• 滚轮 / Tab：切换窗口与子控件识别层级</Run><LineBreak/>
+                        <Run>• C 复制色值 · Shift 切换 HEX / RGB / HSL</Run><LineBreak/>
+                        <Run>• 方向键 1px 微调（Shift 10px · Ctrl 调整大小）</Run><LineBreak/>
+                        <Run>• , / . 回溯历史截图 · A 全选屏幕</Run><LineBreak/>
+                        <Run>• 1~9 / R,O,L,Q,P,H,T,M,B,N,E 快速切换标注工具</Run><LineBreak/>
+                        <Run>• Ctrl+T / F3 贴图 · Ctrl+S 保存 · 双击/Enter 复制</Run>
+                    </TextBlock>
+
+                    <TextBlock Text="贴图窗口" FontSize="13" FontWeight="SemiBold" Foreground="#182030" Margin="0,12,0,4"/>
+                    <TextBlock FontSize="12.5" Foreground="#2E384B" LineHeight="23">
+                        <Run>• 滚轮缩放 · Ctrl+滚轮调节不透明度</Run><LineBreak/>
+                        <Run>• Space 直接在贴图上标注 · Alt+X 鼠标穿透</Run><LineBreak/>
+                        <Run>• 1/2 旋转 90° · 3/4 翻转 · 0 重置 · C 取色</Run><LineBreak/>
+                        <Run>• 双击关闭/隐藏/缩略图（可在偏好设置中调整）</Run>
+                    </TextBlock>
+                </StackPanel>
+            </ScrollViewer>
+        </Border>
+
+        <Button Grid.Row="2" Content="确定" HorizontalAlignment="Right" Width="88" Height="32" Margin="0,14,0,0"
+                Background="#1A7BFF" Foreground="White" BorderThickness="0" Cursor="Hand"
+                Click="Close_Click"/>
+    </Grid>
+</Window>

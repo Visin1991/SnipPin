@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>Uninstall</AssemblyName>
+    <RootNamespace>SnipPin.Uninstaller</RootNamespace>
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
+    <Product>SnipPin Uninstaller</Product>
+    <Version>1.0.0</Version>
+    <NoWarn>CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\InstallHelper.cs" Link="Shared\InstallHelper.cs" />
+    <Resource Include="Assets\icon.ico" />
+  </ItemGroup>
+
+</Project>

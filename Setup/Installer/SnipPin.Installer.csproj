@@ -1,0 +1,25 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <PropertyGroup>
+    <OutputType>WinExe</OutputType>
+    <TargetFramework>net10.0-windows</TargetFramework>
+    <UseWPF>true</UseWPF>
+    <UseWindowsForms>true</UseWindowsForms>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <LangVersion>latest</LangVersion>
+    <AssemblyName>SnipPin-Setup</AssemblyName>
+    <RootNamespace>SnipPin.Installer</RootNamespace>
+    <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
+    <Product>SnipPin Installer</Product>
+    <Version>1.0.0</Version>
+    <NoWarn>CA1416</NoWarn>
+  </PropertyGroup>
+
+  <ItemGroup>
+    <Compile Include="..\Shared\InstallHelper.cs" Link="Shared\InstallHelper.cs" />
+    <Resource Include="Assets\icon.ico" />
+    <EmbeddedResource Include="payload.zip" LogicalName="SnipPin.Installer.payload.zip" />
+  </ItemGroup>
+
+</Project>
