@@ -19,6 +19,7 @@ public sealed class BoardCanvasSurface : FrameworkElement
     private Rect _marqueeWorld = Rect.Empty;
     private bool _showMarquee;
     private readonly Dictionary<string, Rect> _captionScreenRects = new();
+    private readonly Dictionary<string, Rect> _groupHeaderScreenRects = new();
     private string? _hoveredId;
 
     public BoardDocument Document => _doc;
@@ -84,19 +85,41 @@ public sealed class BoardCanvasSurface : FrameworkElement
 
     public BoardItem? HitTestItemOrCaption(Point screenPt)
     {
-        for (int i = _doc.Items.Count - 1; i >= 0; i--)
+        var worldPt = ScreenToWorld(screenPt);
+
+        // 1. Non-group items (topmost first): caption pill or card body
+        foreach (var it in _doc.Items.Where(i => i.Type != BoardItemType.Group).OrderByDescending(i => i.ZIndex))
         {
-            var it = _doc.Items[i];
             if (_captionScreenRects.TryGetValue(it.Id, out var capRect) && capRect.Contains(screenPt))
                 return it;
-            if (it.HitTest(ScreenToWorld(screenPt)))
+            if (it.HitTest(worldPt))
                 return it;
+        }
+
+        // 2. Group frames (topmost first): header tab or border band only so empty interior passes through to marquee select
+        foreach (var g in _doc.Items.Where(i => i.Type == BoardItemType.Group).OrderByDescending(i => i.ZIndex))
+        {
+            if (_groupHeaderScreenRects.TryGetValue(g.Id, out var hdrRect) && hdrRect.Contains(screenPt))
+                return g;
+            var tl = WorldToScreen(new Point(g.X, g.Y));
+            var br = WorldToScreen(new Point(g.X + g.Width, g.Y + g.Height));
+            var sr = new Rect(tl, br);
+            const double edgeTol = 8.0;
+            bool inOuter = sr.Left - edgeTol <= screenPt.X && screenPt.X <= sr.Right + edgeTol
+                        && sr.Top - edgeTol <= screenPt.Y && screenPt.Y <= sr.Bottom + edgeTol;
+            bool inInner = sr.Left + edgeTol < screenPt.X && screenPt.X < sr.Right - edgeTol
+                        && sr.Top + edgeTol < screenPt.Y && screenPt.Y < sr.Bottom - edgeTol;
+            if (inOuter && !inInner)
+                return g;
         }
         return null;
     }
 
     public bool IsOnCaption(BoardItem item, Point screenPt) =>
         _captionScreenRects.TryGetValue(item.Id, out var capRect) && capRect.Contains(screenPt);
+
+    public bool IsOnGroupHeader(BoardItem item, Point screenPt) =>
+        _groupHeaderScreenRects.TryGetValue(item.Id, out var hdrRect) && hdrRect.Contains(screenPt);
 
     /// <summary>
     /// Hit-tests the 4 corner resize handles of a single selected unlocked item (in screen-pixel tolerance).
@@ -191,10 +214,21 @@ public sealed class BoardCanvasSurface : FrameworkElement
         double cullPad = 48.0 / zoom;
         worldVp.Inflate(cullPad, cullPad);
         _captionScreenRects.Clear();
+        _groupHeaderScreenRects.Clear();
         bool lightCanvas = ColorHelper.IsLightColor(bgColor);
 
-        // Draw items ordered by ZIndex
-        foreach (var item in _doc.Items.OrderBy(i => i.ZIndex))
+        // Pass 1: Draw Group Frames behind all regular cards
+        foreach (var group in _doc.Items.Where(i => i.Type == BoardItemType.Group).OrderBy(i => i.ZIndex))
+        {
+            var gr = group.GetWorldBounds();
+            var gc = gr;
+            gc.Inflate(40 / zoom, 60 / zoom);
+            if (!worldVp.IntersectsWith(gc)) continue;
+            DrawGroupFrame(dc, group, lightCanvas, _selectedIds.Contains(group.Id), _hoveredId == group.Id, zoom);
+        }
+
+        // Pass 2: Draw regular items ordered by ZIndex
+        foreach (var item in _doc.Items.Where(i => i.Type != BoardItemType.Group).OrderBy(i => i.ZIndex))
         {
             var bounds = item.GetWorldBounds();
             var cullRect = bounds;
@@ -539,5 +573,85 @@ public sealed class BoardCanvasSurface : FrameworkElement
         // FormattedText with TextAlignment.Center centers lines within [originX, originX + MaxTextWidth]
         dc.DrawText(ft, new Point(centerX - maxTextW * 0.5, pillY + 4));
         _captionScreenRects[item.Id] = pillRect;
+    }
+
+    private void DrawGroupFrame(DrawingContext dc, BoardItem group, bool lightCanvas, bool selected, bool hovered, double zoom)
+    {
+        var accent = ColorHelper.ParseHexOrDefault(group.ColorHex, Color.FromRgb(58, 141, 255));
+        var tl = WorldToScreen(new Point(group.X, group.Y));
+        var br = WorldToScreen(new Point(group.X + group.Width, group.Y + group.Height));
+        var rect = new Rect(tl, br);
+        if (rect.Width < 4 || rect.Height < 4) return;
+
+        byte fillAlpha = (byte)(selected ? (lightCanvas ? 30 : 38) : (lightCanvas ? 18 : 24));
+        byte borderAlpha = (byte)(selected ? 235 : (hovered ? 195 : 130));
+        var fillBrush = new SolidColorBrush(Color.FromArgb(fillAlpha, accent.R, accent.G, accent.B));
+        var borderPen = new Pen(new SolidColorBrush(Color.FromArgb(borderAlpha, accent.R, accent.G, accent.B)), selected ? 1.8 : 1.25);
+        if (group.Locked) borderPen.DashStyle = DashStyles.Dash;
+        fillBrush.Freeze(); borderPen.Freeze();
+
+        double corner = Math.Clamp(8 * Math.Min(1.0, zoom), 3, 10);
+        dc.DrawRoundedRectangle(fillBrush, borderPen, rect, corner, corner);
+
+        // Count enclosed non-group items
+        var gb = group.GetWorldBounds();
+        int memberCount = 0;
+        foreach (var it in _doc.Items)
+        {
+            if (it.Type != BoardItemType.Group && gb.Contains(it.GetCenter()))
+                memberCount++;
+        }
+
+        // Upright screen-space header tab flush above top-left corner
+        string title = string.IsNullOrWhiteSpace(group.Text) ? "新分组" : group.Text.Trim();
+        string suffix = memberCount > 0 ? $"  {memberCount}" : "";
+        if (group.Locked) suffix += "  LOCK";
+
+        var titleColor = lightCanvas ? Color.FromRgb(26, 32, 44) : Color.FromRgb(238, 243, 252);
+        var ftTitle = new FormattedText(
+            title,
+            CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface(new FontFamily("Microsoft YaHei UI"), FontStyles.Normal, FontWeights.SemiBold, FontStretches.Normal),
+            12,
+            new SolidColorBrush(titleColor),
+            1.0)
+        {
+            MaxTextWidth = Math.Clamp(Math.Max(rect.Width - 36, 90), 90, 320),
+            MaxLineCount = 1,
+            Trimming = TextTrimming.CharacterEllipsis
+        };
+
+        FormattedText? ftMeta = null;
+        if (!string.IsNullOrEmpty(suffix))
+        {
+            ftMeta = new FormattedText(
+                suffix,
+                CultureInfo.InvariantCulture,
+                FlowDirection.LeftToRight,
+                new Typeface("Consolas"),
+                10.5,
+                new SolidColorBrush(lightCanvas ? Color.FromArgb(165, 30, 36, 48) : Color.FromArgb(175, 210, 220, 238)),
+                1.0);
+        }
+
+        double tabH = Math.Max(22, ftTitle.Height + 6);
+        double tabW = 10 + 7 + 6 + ftTitle.Width + (ftMeta?.Width ?? 0) + 10;
+        var tabRect = new Rect(rect.Left, rect.Top - tabH - 3, tabW, tabH);
+
+        var tabBg = new SolidColorBrush(lightCanvas
+            ? Color.FromArgb(236, 255, 255, 255)
+            : Color.FromArgb(230, 24, 27, 35));
+        var tabPen = new Pen(new SolidColorBrush(Color.FromArgb(borderAlpha, accent.R, accent.G, accent.B)), selected ? 1.4 : 1.0);
+        var dotBrush = new SolidColorBrush(accent);
+        tabBg.Freeze(); tabPen.Freeze(); dotBrush.Freeze();
+
+        dc.DrawRoundedRectangle(tabBg, tabPen, tabRect, 4, 4);
+        dc.DrawEllipse(dotBrush, null, new Point(tabRect.Left + 11, tabRect.Top + tabH * 0.5), 3.6, 3.6);
+        dc.DrawText(ftTitle, new Point(tabRect.Left + 20, tabRect.Top + (tabH - ftTitle.Height) * 0.5));
+        if (ftMeta != null)
+            dc.DrawText(ftMeta, new Point(tabRect.Left + 20 + ftTitle.Width, tabRect.Top + (tabH - ftMeta.Height) * 0.5 + 0.5));
+
+        _groupHeaderScreenRects[group.Id] = tabRect;
     }
 }

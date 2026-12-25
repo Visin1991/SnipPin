@@ -136,7 +136,7 @@ public static class BoardStorageService
     {
         foreach (var item in doc.Items)
         {
-            if (item.Type is BoardItemType.Note or BoardItemType.Color)
+            if (item.Type is BoardItemType.Note or BoardItemType.Color or BoardItemType.Group)
             {
                 item.Missing = false;
                 continue;
@@ -268,7 +268,7 @@ public static class BoardStorageService
         var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var item in doc.Items)
         {
-            if (item.Type is BoardItemType.Note or BoardItemType.Color) continue;
+            if (item.Type is BoardItemType.Note or BoardItemType.Color or BoardItemType.Group) continue;
             if (string.IsNullOrWhiteSpace(item.File)) continue;
 
             string norm = NormalizeRelative(item.File);
@@ -306,7 +306,7 @@ public static class BoardStorageService
 
         foreach (var item in cloned.Items)
         {
-            if (item.Type is BoardItemType.Note or BoardItemType.Color) continue;
+            if (item.Type is BoardItemType.Note or BoardItemType.Color or BoardItemType.Group) continue;
             if (string.IsNullOrWhiteSpace(item.File)) continue;
 
             string norm = NormalizeRelative(item.File);
@@ -376,7 +376,7 @@ public static class BoardStorageService
         }
 
         static double CaptionPad(BoardItem item) =>
-            item.Type != BoardItemType.Note && !string.IsNullOrWhiteSpace(item.Caption) ? 28.0 : 0.0;
+            item.Type is not (BoardItemType.Note or BoardItemType.Group) && !string.IsNullOrWhiteSpace(item.Caption) ? 28.0 : 0.0;
     }
 
     public static void AlignItems(IList<BoardItem> items, string mode)

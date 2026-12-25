@@ -55,8 +55,10 @@ public partial class BoardWindow : Window
     private Rect _resizeStartRect;
     private Point _resizeStartWorld;
     private bool _draggingVideoSlider;
+    private enum EditorMode { Note, Caption, GroupTitle }
+
     private BoardItem? _editingNote;
-    private bool _editingCaption;
+    private EditorMode _editorMode;
     private bool _isClickThrough;
     private IntPtr _hwnd;
     private bool _dirty;
@@ -479,11 +481,16 @@ public partial class BoardWindow : Window
 
         if (e.ChangedButton == MouseButton.Left)
         {
-            // Double-click note/caption to edit, or media to toggle play/pause
+            // Double-click group header/note/caption to edit, or media to toggle play/pause
             if (e.ClickCount == 2)
             {
                 var dblItem = Surface.HitTestItemOrCaption(screenPt);
-                if (dblItem != null && dblItem.Type != BoardItemType.Note && Surface.IsOnCaption(dblItem, screenPt))
+                if (dblItem?.Type == BoardItemType.Group && Surface.IsOnGroupHeader(dblItem, screenPt))
+                {
+                    OpenGroupTitleEditor(dblItem);
+                    return;
+                }
+                if (dblItem != null && dblItem.Type is not (BoardItemType.Note or BoardItemType.Group) && Surface.IsOnCaption(dblItem, screenPt))
                 {
                     OpenCaptionEditor(dblItem);
                     return;
@@ -538,13 +545,25 @@ public partial class BoardWindow : Window
                     Surface.SetSelection(new HashSet<string> { hit.Id });
                 }
 
-                // Prepare dragging selected unlocked items
-                if (Surface.SelectedIds.Count > 0 && _doc.Items.Any(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked))
+                // Prepare dragging selected unlocked items (groups carry all unlocked enclosed items together)
+                var selectedUnlocked = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked).ToList();
+                if (selectedUnlocked.Count > 0)
                 {
                     _isDraggingItems = true;
-                    _dragOrigins = _doc.Items
-                        .Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked)
-                        .ToDictionary(i => i.Id, i => new Point(i.X, i.Y));
+                    _dragOrigins = new Dictionary<string, Point>();
+                    foreach (var it in selectedUnlocked)
+                    {
+                        _dragOrigins[it.Id] = new Point(it.X, it.Y);
+                        if (it.Type == BoardItemType.Group)
+                        {
+                            var gb = it.GetWorldBounds();
+                            foreach (var child in _doc.Items)
+                            {
+                                if (child.Type != BoardItemType.Group && !child.Locked && gb.Contains(child.GetCenter()))
+                                    _dragOrigins[child.Id] = new Point(child.X, child.Y);
+                            }
+                        }
+                    }
                     Surface.CaptureMouse();
                 }
             }
@@ -729,7 +748,9 @@ public partial class BoardWindow : Window
         if (key == Key.F2) { e.Handled = true; EditCaptionSelected(); return; }
         if (key == Key.T && !ctrl) { e.Handled = true; PinSelectedToDesktop(); return; }
         if (key is Key.F or Key.Home) { e.Handled = true; FitSelectedOrAll(); return; }
-        if (key == Key.G) { e.Handled = true; ToggleGrayscaleSelected(); return; }
+        if (ctrl && shift && key == Key.G) { e.Handled = true; UngroupSelected(); return; }
+        if (ctrl && key == Key.G) { e.Handled = true; GroupSelectedItems(); return; }
+        if (key == Key.G && !ctrl) { e.Handled = true; ToggleGrayscaleSelected(); return; }
         if (key == Key.L) { e.Handled = true; ToggleLockSelected(); return; }
         if (key == Key.H) { e.Handled = true; FlipSelected(horizontal: true); return; }
         if (key == Key.V && !ctrl) { e.Handled = true; FlipSelected(horizontal: false); return; }
@@ -791,91 +812,117 @@ public partial class BoardWindow : Window
                 menu.Items.Add(new Separator());
             }
 
-            if (hit.Type == BoardItemType.Note)
+            if (hit.Type == BoardItemType.Group)
             {
-                menu.Items.Add(Item("编辑便签内容", () => OpenNoteEditor(hit)));
-                menu.Items.Add(Item("复制便签文字", () => CopyNoteText(hit), "Ctrl+C"));
-                menu.Items.Add(Item("贴到桌面", () => PinItemToDesktop(hit, 0), "T"));
-                menu.Items.Add(Item(hit.DarkTheme ? "切换亮色便签" : "切换深色便签", () => { hit.DarkTheme = !hit.DarkTheme; MarkDirty(); Surface.InvalidateVisual(); }));
+                menu.Items.Add(Item("重命名分组...", () => OpenGroupTitleEditor(hit), "F2"));
+                var colorMenu = new MenuItem { Header = "分组颜色" };
+                foreach (var (cname, chex) in new[]
+                {
+                    ("科技蓝", "#3A8DFF"), ("紫罗兰", "#9D6CFF"), ("翡翠绿", "#34C759"),
+                    ("琥珀橙", "#FF9F0A"), ("珊瑚红", "#FF5E5E"), ("中性灰", "#8E99B0")
+                })
+                {
+                    string hx = chex;
+                    colorMenu.Items.Add(Item(cname, () => { PushUndo(); hit.ColorHex = hx; MarkDirty(); Surface.InvalidateVisual(); }));
+                }
+                menu.Items.Add(colorMenu);
+                menu.Items.Add(Item("贴合内部素材", () => FitGroupToEnclosed(hit)));
+                menu.Items.Add(Item(hit.Locked ? "解锁分组" : "锁定分组", ToggleLockSelected, "L"));
                 menu.Items.Add(new Separator());
+                menu.Items.Add(Item("解散分组（保留内部素材）", UngroupSelected, "Ctrl+Shift+G"));
+                menu.Items.Add(Item("删除分组及内部素材...", () => RemoveGroupWithContents(hit)));
             }
             else
             {
-                if (hit.Type == BoardItemType.Color)
-                    menu.Items.Add(Item("复制色值", () => CopyItemToClipboard(hit), "Ctrl+C"));
-                menu.Items.Add(Item(string.IsNullOrWhiteSpace(hit.Caption) ? "添加文字描述..." : "编辑文字描述...", () => OpenCaptionEditor(hit), "F2"));
-                if (!string.IsNullOrWhiteSpace(hit.Caption))
+                if (hit.Type == BoardItemType.Note)
                 {
-                    menu.Items.Add(Item("复制文字描述", () =>
-                    {
-                        ScreenCaptureService.CopyTextToClipboard(hit.Caption);
-                        ShowToast("已复制文字描述");
-                    }));
-                    menu.Items.Add(Item("清除文字描述", () =>
-                    {
-                        PushUndo();
-                        hit.Caption = string.Empty;
-                        MarkDirty();
-                        Surface.InvalidateVisual();
-                    }));
+                    menu.Items.Add(Item("编辑便签内容", () => OpenNoteEditor(hit)));
+                    menu.Items.Add(Item("复制便签文字", () => CopyNoteText(hit), "Ctrl+C"));
+                    menu.Items.Add(Item("贴到桌面", () => PinItemToDesktop(hit, 0), "T"));
+                    menu.Items.Add(Item(hit.DarkTheme ? "切换亮色便签" : "切换深色便签", () => { hit.DarkTheme = !hit.DarkTheme; MarkDirty(); Surface.InvalidateVisual(); }));
+                    menu.Items.Add(new Separator());
                 }
-                menu.Items.Add(Item(Surface.SelectedIds.Count > 1 ? $"贴到桌面 ({Surface.SelectedIds.Count} 项)" : "贴到桌面", PinSelectedToDesktop, "T"));
-                menu.Items.Add(new Separator());
-            }
-
-            menu.Items.Add(Item("灰度查看 (明暗对比)", ToggleGrayscaleSelected, "G"));
-            menu.Items.Add(Item("水平翻转", () => FlipSelected(true), "H"));
-            menu.Items.Add(Item("垂直翻转", () => FlipSelected(false), "V"));
-            menu.Items.Add(Item("向左旋转 90°", () => RotateSelected(-90), "["));
-            menu.Items.Add(Item("向右旋转 90°", () => RotateSelected(90), "]"));
-
-            var opMenu = new MenuItem { Header = "不透明度" };
-            foreach (double o in new[] { 1.0, 0.85, 0.7, 0.5, 0.3 })
-            {
-                double ov = o;
-                opMenu.Items.Add(Item($"{(int)(ov * 100)}%", () => SetOpacitySelected(ov)));
-            }
-            menu.Items.Add(opMenu);
-
-            var zMenu = new MenuItem { Header = "排列层级" };
-            zMenu.Items.Add(Item("置于顶层", BringSelectedToFront));
-            zMenu.Items.Add(Item("置于底层", SendSelectedToBack));
-            menu.Items.Add(zMenu);
-
-            if (Surface.SelectedIds.Count >= 2)
-            {
-                var alignMenu = new MenuItem { Header = "对齐选中项" };
-                alignMenu.Items.Add(Item("左对齐", () => AlignSelected("Left")));
-                alignMenu.Items.Add(Item("右对齐", () => AlignSelected("Right")));
-                alignMenu.Items.Add(Item("顶对齐", () => AlignSelected("Top")));
-                alignMenu.Items.Add(Item("底对齐", () => AlignSelected("Bottom")));
-                alignMenu.Items.Add(Item("水平居中", () => AlignSelected("CenterX")));
-                alignMenu.Items.Add(Item("垂直居中", () => AlignSelected("CenterY")));
-                menu.Items.Add(alignMenu);
-            }
-
-            menu.Items.Add(Item(hit.Locked ? "解锁" : "锁定位置", ToggleLockSelected, "L"));
-            menu.Items.Add(new Separator());
-
-            if (!string.IsNullOrEmpty(hit.File))
-            {
-                string full = BoardStorageService.ResolveItemPath(_projectDir, hit);
-                menu.Items.Add(Item("在资源管理器中定位", () =>
+                else
                 {
-                    if (File.Exists(full))
-                        Process.Start("explorer.exe", $"/select,\"{full}\"");
-                }));
-                menu.Items.Add(Item("复制图像/文件到剪贴板", () => CopyItemToClipboard(hit), hit.Type == BoardItemType.Image ? "Ctrl+C" : null));
+                    if (hit.Type == BoardItemType.Color)
+                        menu.Items.Add(Item("复制色值", () => CopyItemToClipboard(hit), "Ctrl+C"));
+                    menu.Items.Add(Item(string.IsNullOrWhiteSpace(hit.Caption) ? "添加文字描述..." : "编辑文字描述...", () => OpenCaptionEditor(hit), "F2"));
+                    if (!string.IsNullOrWhiteSpace(hit.Caption))
+                    {
+                        menu.Items.Add(Item("复制文字描述", () =>
+                        {
+                            ScreenCaptureService.CopyTextToClipboard(hit.Caption);
+                            ShowToast("已复制文字描述");
+                        }));
+                        menu.Items.Add(Item("清除文字描述", () =>
+                        {
+                            PushUndo();
+                            hit.Caption = string.Empty;
+                            MarkDirty();
+                            Surface.InvalidateVisual();
+                        }));
+                    }
+                    menu.Items.Add(Item(Surface.SelectedIds.Count > 1 ? $"贴到桌面 ({Surface.SelectedIds.Count} 项)" : "贴到桌面", PinSelectedToDesktop, "T"));
+                    menu.Items.Add(new Separator());
+                }
+
+                menu.Items.Add(Item("将选中项打组", GroupSelectedItems, "Ctrl+G"));
+                menu.Items.Add(new Separator());
+                menu.Items.Add(Item("灰度查看 (明暗对比)", ToggleGrayscaleSelected, "G"));
+                menu.Items.Add(Item("水平翻转", () => FlipSelected(true), "H"));
+                menu.Items.Add(Item("垂直翻转", () => FlipSelected(false), "V"));
+                menu.Items.Add(Item("向左旋转 90°", () => RotateSelected(-90), "["));
+                menu.Items.Add(Item("向右旋转 90°", () => RotateSelected(90), "]"));
+
+                var opMenu = new MenuItem { Header = "不透明度" };
+                foreach (double o in new[] { 1.0, 0.85, 0.7, 0.5, 0.3 })
+                {
+                    double ov = o;
+                    opMenu.Items.Add(Item($"{(int)(ov * 100)}%", () => SetOpacitySelected(ov)));
+                }
+                menu.Items.Add(opMenu);
+
+                var zMenu = new MenuItem { Header = "排列层级" };
+                zMenu.Items.Add(Item("置于顶层", BringSelectedToFront));
+                zMenu.Items.Add(Item("置于底层", SendSelectedToBack));
+                menu.Items.Add(zMenu);
+
+                if (Surface.SelectedIds.Count >= 2)
+                {
+                    var alignMenu = new MenuItem { Header = "对齐选中项" };
+                    alignMenu.Items.Add(Item("左对齐", () => AlignSelected("Left")));
+                    alignMenu.Items.Add(Item("右对齐", () => AlignSelected("Right")));
+                    alignMenu.Items.Add(Item("顶对齐", () => AlignSelected("Top")));
+                    alignMenu.Items.Add(Item("底对齐", () => AlignSelected("Bottom")));
+                    alignMenu.Items.Add(Item("水平居中", () => AlignSelected("CenterX")));
+                    alignMenu.Items.Add(Item("垂直居中", () => AlignSelected("CenterY")));
+                    menu.Items.Add(alignMenu);
+                }
+
+                menu.Items.Add(Item(hit.Locked ? "解锁" : "锁定位置", ToggleLockSelected, "L"));
+                menu.Items.Add(new Separator());
+
+                if (!string.IsNullOrEmpty(hit.File))
+                {
+                    string full = BoardStorageService.ResolveItemPath(_projectDir, hit);
+                    menu.Items.Add(Item("在资源管理器中定位", () =>
+                    {
+                        if (File.Exists(full))
+                            Process.Start("explorer.exe", $"/select,\"{full}\"");
+                    }));
+                    menu.Items.Add(Item("复制图像/文件到剪贴板", () => CopyItemToClipboard(hit), hit.Type == BoardItemType.Image ? "Ctrl+C" : null));
+                }
+                menu.Items.Add(Item("从画布移除", () => RemoveSelected(deleteFiles: false), "Delete"));
+                if (!string.IsNullOrEmpty(hit.File) && !hit.Missing)
+                    menu.Items.Add(Item("移除并删除源文件...", () => RemoveSelected(deleteFiles: true)));
             }
-            menu.Items.Add(Item("从画布移除", () => RemoveSelected(deleteFiles: false), "Delete"));
-            if (!string.IsNullOrEmpty(hit.File) && !hit.Missing)
-                menu.Items.Add(Item("移除并删除源文件...", () => RemoveSelected(deleteFiles: true)));
         }
         else
         {
             menu.Items.Add(Item("粘贴剪贴板内容", PasteFromClipboard, "Ctrl+V"));
             menu.Items.Add(Item("导入图片 / GIF / 视频...", () => ImportFilesAt(worldPt)));
             menu.Items.Add(Item("新建文字便签", () => CreateNoteAt(worldPt)));
+            menu.Items.Add(Item("新建分组框", () => CreateGroupAt(worldPt)));
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("自动排列全部素材", () => { PushUndo(); BoardStorageService.AutoPackLayout(_doc.Items); FitAll(); MarkDirty(); }));
             menu.Items.Add(Item("适配全部内容", FitAll, "F"));
@@ -902,7 +949,7 @@ public partial class BoardWindow : Window
     {
         if (Surface.SelectedIds.Count == 0) return;
         PushUndo();
-        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)))
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && i.Type != BoardItemType.Group))
             it.Grayscale = !it.Grayscale;
         MarkDirty();
         Surface.InvalidateVisual();
@@ -922,7 +969,7 @@ public partial class BoardWindow : Window
     {
         if (Surface.SelectedIds.Count == 0) return;
         PushUndo();
-        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked))
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked && i.Type != BoardItemType.Group))
         {
             if (horizontal) it.FlipX = !it.FlipX;
             else it.FlipY = !it.FlipY;
@@ -935,9 +982,128 @@ public partial class BoardWindow : Window
     {
         if (Surface.SelectedIds.Count == 0) return;
         PushUndo();
-        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked))
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked && i.Type != BoardItemType.Group))
             it.Rotation = (it.Rotation + delta) % 360;
         MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void CreateGroupAt(Point worldPt, string title = "新分组")
+    {
+        PushUndo();
+        var group = new BoardItem
+        {
+            Type = BoardItemType.Group,
+            Text = title,
+            ColorHex = "#3A8DFF",
+            X = worldPt.X,
+            Y = worldPt.Y,
+            Width = 420,
+            Height = 300,
+            ZIndex = _doc.Items.Count == 0 ? 0 : _doc.Items.Min(i => i.ZIndex) - 1
+        };
+        _doc.Items.Add(group);
+        BoardStorageService.NormalizeZIndices(_doc);
+        Surface.SetSelection(new HashSet<string> { group.Id });
+        MarkDirty();
+        UpdateStatusText();
+        Surface.InvalidateVisual();
+        OpenGroupTitleEditor(group);
+    }
+
+    private void GroupSelectedItems()
+    {
+        var members = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && i.Type != BoardItemType.Group).ToList();
+        if (members.Count == 0)
+        {
+            var center = Surface.ScreenToWorld(new Point(Surface.ActualWidth * 0.5, Surface.ActualHeight * 0.5));
+            CreateGroupAt(new Point(center.X - 210, center.Y - 150));
+            return;
+        }
+
+        var bounds = BoardStorageService.ComputeCombinedBounds(members);
+        if (bounds.IsEmpty) return;
+
+        bool hasCaption = members.Any(i => i.Type != BoardItemType.Note && !string.IsNullOrWhiteSpace(i.Caption));
+        double padSide = 26;
+        double padTop = hasCaption ? 56 : 28;
+        double padBottom = 26;
+
+        PushUndo();
+        var group = new BoardItem
+        {
+            Type = BoardItemType.Group,
+            Text = "新分组",
+            ColorHex = "#3A8DFF",
+            X = bounds.X - padSide,
+            Y = bounds.Y - padTop,
+            Width = bounds.Width + padSide * 2,
+            Height = bounds.Height + padTop + padBottom,
+            ZIndex = _doc.Items.Count == 0 ? 0 : _doc.Items.Min(i => i.ZIndex) - 1
+        };
+        _doc.Items.Add(group);
+        BoardStorageService.NormalizeZIndices(_doc);
+        Surface.SetSelection(new HashSet<string> { group.Id });
+        MarkDirty();
+        UpdateStatusText();
+        Surface.InvalidateVisual();
+        OpenGroupTitleEditor(group);
+    }
+
+    private void UngroupSelected()
+    {
+        var groups = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && i.Type == BoardItemType.Group).ToList();
+        if (groups.Count == 0) return;
+
+        PushUndo();
+        foreach (var g in groups) _doc.Items.Remove(g);
+        Surface.SetSelection(new HashSet<string>());
+        MarkDirty();
+        UpdateStatusText();
+        Surface.InvalidateVisual();
+        ShowToast($"已解散 {groups.Count} 个分组（素材已保留）");
+    }
+
+    private void FitGroupToEnclosed(BoardItem group)
+    {
+        var gb = group.GetWorldBounds();
+        var enclosed = _doc.Items.Where(i => i.Type != BoardItemType.Group && gb.Contains(i.GetCenter())).ToList();
+        if (enclosed.Count == 0) { ShowToast("分组内暂无素材"); return; }
+
+        var bounds = BoardStorageService.ComputeCombinedBounds(enclosed);
+        bool hasCaption = enclosed.Any(i => i.Type != BoardItemType.Note && !string.IsNullOrWhiteSpace(i.Caption));
+        double padSide = 26;
+        double padTop = hasCaption ? 56 : 28;
+        double padBottom = 26;
+
+        PushUndo();
+        group.X = bounds.X - padSide;
+        group.Y = bounds.Y - padTop;
+        group.Width = bounds.Width + padSide * 2;
+        group.Height = bounds.Height + padTop + padBottom;
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void RemoveGroupWithContents(BoardItem group)
+    {
+        var gb = group.GetWorldBounds();
+        var enclosed = _doc.Items.Where(i => i.Type != BoardItemType.Group && gb.Contains(i.GetCenter())).ToList();
+        if (enclosed.Count > 0 &&
+            MessageBox.Show(this, $"确定移除分组「{group.Text}」及内部的 {enclosed.Count} 项素材吗？（不删除磁盘文件）", "删除分组", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        PushUndo();
+        foreach (var it in enclosed)
+        {
+            _media?.RemoveItem(it.Id);
+            _thumbs?.InvalidateItem(it.Id);
+            _doc.Items.Remove(it);
+        }
+        _doc.Items.Remove(group);
+        Surface.SetSelection(new HashSet<string>());
+        MarkDirty();
+        UpdateStatusText();
         Surface.InvalidateVisual();
     }
 
@@ -1048,6 +1214,7 @@ public partial class BoardWindow : Window
         if (selected.Count == 1)
         {
             var item = selected[0];
+            if (item.Type == BoardItemType.Group) return;
             if (item.Type == BoardItemType.Note) { CopyNoteText(item); return; }
             if (item.Type == BoardItemType.Color)
             {
@@ -1119,7 +1286,8 @@ public partial class BoardWindow : Window
         if (Surface.SelectedIds.Count != 1) return;
         var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id));
         if (sel == null) return;
-        if (sel.Type == BoardItemType.Note) OpenNoteEditor(sel);
+        if (sel.Type == BoardItemType.Group) OpenGroupTitleEditor(sel);
+        else if (sel.Type == BoardItemType.Note) OpenNoteEditor(sel);
         else OpenCaptionEditor(sel);
     }
 
@@ -1144,6 +1312,7 @@ public partial class BoardWindow : Window
         try
         {
             var cfg = _configService.Config;
+            if (item.Type == BoardItemType.Group) return false;
             if (item.Type == BoardItemType.Note)
             {
                 if (string.IsNullOrWhiteSpace(item.Text)) return false;
@@ -1294,7 +1463,7 @@ public partial class BoardWindow : Window
     private void OpenNoteEditor(BoardItem item)
     {
         _editingNote = item;
-        _editingCaption = false;
+        _editorMode = EditorMode.Note;
         TxtEditorTitle.Text = "编辑文字便签（Ctrl+Enter 完成）";
         TxtNoteInput.Text = item.Text;
         NoteEditorOverlay.Visibility = Visibility.Visible;
@@ -1305,9 +1474,20 @@ public partial class BoardWindow : Window
     private void OpenCaptionEditor(BoardItem item)
     {
         _editingNote = item;
-        _editingCaption = true;
+        _editorMode = EditorMode.Caption;
         TxtEditorTitle.Text = "编辑图片描述（Ctrl+Enter 完成，清空即移除）";
         TxtNoteInput.Text = item.Caption;
+        NoteEditorOverlay.Visibility = Visibility.Visible;
+        TxtNoteInput.Focus();
+        TxtNoteInput.SelectAll();
+    }
+
+    private void OpenGroupTitleEditor(BoardItem group)
+    {
+        _editingNote = group;
+        _editorMode = EditorMode.GroupTitle;
+        TxtEditorTitle.Text = "编辑分组名称（Enter / Ctrl+Enter 完成）";
+        TxtNoteInput.Text = group.Text;
         NoteEditorOverlay.Visibility = Visibility.Visible;
         TxtNoteInput.Focus();
         TxtNoteInput.SelectAll();
@@ -1318,15 +1498,23 @@ public partial class BoardWindow : Window
         if (_editingNote != null)
         {
             PushUndo();
-            if (_editingCaption)
-                _editingNote.Caption = TxtNoteInput.Text.Trim();
-            else
-                _editingNote.Text = TxtNoteInput.Text;
+            switch (_editorMode)
+            {
+                case EditorMode.Caption:
+                    _editingNote.Caption = TxtNoteInput.Text.Trim();
+                    break;
+                case EditorMode.GroupTitle:
+                    string t = TxtNoteInput.Text.Replace("\r", "").Replace("\n", " ").Trim();
+                    _editingNote.Text = string.IsNullOrEmpty(t) ? "新分组" : t;
+                    break;
+                default:
+                    _editingNote.Text = TxtNoteInput.Text;
+                    break;
+            }
             MarkDirty();
             Surface.InvalidateVisual();
         }
         _editingNote = null;
-        _editingCaption = false;
         NoteEditorOverlay.Visibility = Visibility.Collapsed;
         Surface.Focus();
     }
@@ -1334,7 +1522,6 @@ public partial class BoardWindow : Window
     private void NoteCancel_Click(object sender, RoutedEventArgs e)
     {
         _editingNote = null;
-        _editingCaption = false;
         NoteEditorOverlay.Visibility = Visibility.Collapsed;
         Surface.Focus();
     }
@@ -1342,7 +1529,11 @@ public partial class BoardWindow : Window
     private void NoteInput_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape) { e.Handled = true; NoteCancel_Click(sender, e); }
-        else if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { e.Handled = true; NoteSave_Click(sender, e); }
+        else if (e.Key == Key.Enter && (_editorMode == EditorMode.GroupTitle || (Keyboard.Modifiers & ModifierKeys.Control) != 0))
+        {
+            e.Handled = true;
+            NoteSave_Click(sender, e);
+        }
     }
 
     private void FitSelectedOrAll()
@@ -1520,7 +1711,9 @@ public partial class BoardWindow : Window
         MiCopy.IsEnabled = hasSel;
         MiEditCaption.IsEnabled = single != null;
         MiCopyCaption.IsEnabled = single != null && !string.IsNullOrWhiteSpace(single.Caption);
-        MiPinToDesktop.IsEnabled = hasSel;
+        MiPinToDesktop.IsEnabled = _doc.Items.Any(i => Surface.SelectedIds.Contains(i.Id) && i.Type != BoardItemType.Group);
+        MiGroupSelected.IsEnabled = _doc.Items.Any(i => Surface.SelectedIds.Contains(i.Id) && i.Type != BoardItemType.Group);
+        MiUngroupSelected.IsEnabled = _doc.Items.Any(i => Surface.SelectedIds.Contains(i.Id) && i.Type == BoardItemType.Group);
         MiAlign.IsEnabled = selCount >= 2;
         MiGray.IsEnabled = hasSel;
         MiFlipH.IsEnabled = hasSel;
@@ -1568,6 +1761,13 @@ public partial class BoardWindow : Window
         }
     }
     private void MenuPinToDesktop_Click(object sender, RoutedEventArgs e) => PinSelectedToDesktop();
+    private void MenuNewGroup_Click(object sender, RoutedEventArgs e)
+    {
+        var center = Surface.ScreenToWorld(new Point(Surface.ActualWidth * 0.5, Surface.ActualHeight * 0.5));
+        CreateGroupAt(new Point(center.X - 210, center.Y - 150));
+    }
+    private void MenuGroupSelected_Click(object sender, RoutedEventArgs e) => GroupSelectedItems();
+    private void MenuUngroupSelected_Click(object sender, RoutedEventArgs e) => UngroupSelected();
     private void MenuSelectAll_Click(object sender, RoutedEventArgs e) =>
         Surface.SetSelection(new HashSet<string>(_doc.Items.Select(i => i.Id)));
     private void MenuAlign_Click(object sender, RoutedEventArgs e)
@@ -1693,11 +1893,17 @@ public partial class BoardWindow : Window
     private void AutoPack_Click(object sender, RoutedEventArgs e)
     {
         if (_doc.Items.Count == 0) return;
+        var groups = _doc.Items.Where(i => i.Type == BoardItemType.Group).ToList();
+        var targets = groups.Count == 0
+            ? _doc.Items
+            : _doc.Items.Where(i => i.Type != BoardItemType.Group && !groups.Any(g => g.GetWorldBounds().Contains(i.GetCenter()))).ToList();
+        if (targets.Count == 0) { ShowToast("当前素材均在分组内"); return; }
+
         PushUndo();
-        BoardStorageService.AutoPackLayout(_doc.Items);
+        BoardStorageService.AutoPackLayout(targets);
         FitAll();
         MarkDirty();
-        ShowToast("已自动排列素材");
+        ShowToast(groups.Count == 0 ? "已自动排列素材" : "已自动排列未分组素材");
     }
 
     private void FitAll_Click(object sender, RoutedEventArgs e) => FitAll();

@@ -110,7 +110,7 @@ public sealed class BoardThumbnailService : IDisposable
 
     public void QueueThumbnailLoad(BoardItem item)
     {
-        if (item.Type is BoardItemType.Note or BoardItemType.Color || item.Missing)
+        if (item.Type is BoardItemType.Note or BoardItemType.Color or BoardItemType.Group || item.Missing)
             return;
         if (!_pendingThumbs.TryAdd(item.Id, 0))
             return;

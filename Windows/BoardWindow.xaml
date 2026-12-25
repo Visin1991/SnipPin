@@ -309,6 +309,7 @@
                                 <Separator/>
                                 <MenuItem Header="导入图片 / GIF / 视频..." InputGestureText="Ctrl+I" Click="ImportFiles_Click"/>
                                 <MenuItem Header="新建文字便签" Click="AddNote_Click"/>
+                                <MenuItem Header="新建分组框" Click="MenuNewGroup_Click"/>
                                 <MenuItem Header="粘贴剪贴板" InputGestureText="Ctrl+V" Click="MenuPaste_Click"/>
                                 <Separator/>
                                 <MenuItem Header="打包导出 ZIP..." Click="ExportZip_Click"/>
@@ -327,6 +328,9 @@
                                 <MenuItem x:Name="MiEditCaption" Header="编辑文字描述..." InputGestureText="F2" Click="MenuEditCaption_Click"/>
                                 <MenuItem x:Name="MiCopyCaption" Header="复制文字描述" Click="MenuCopyCaption_Click"/>
                                 <MenuItem x:Name="MiPinToDesktop" Header="贴到桌面" InputGestureText="T" Click="MenuPinToDesktop_Click"/>
+                                <Separator/>
+                                <MenuItem x:Name="MiGroupSelected" Header="将选中项打组" InputGestureText="Ctrl+G" Click="MenuGroupSelected_Click"/>
+                                <MenuItem x:Name="MiUngroupSelected" Header="解散分组（保留素材）" InputGestureText="Ctrl+Shift+G" Click="MenuUngroupSelected_Click"/>
                                 <Separator/>
                                 <MenuItem Header="自动排列素材" Click="AutoPack_Click"/>
                                 <MenuItem x:Name="MiAlign" Header="对齐选中项">

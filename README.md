@@ -1,74 +1,112 @@
-# SnipPin — 截图与贴图工具
+<div align="center">
 
-参照 Snipaste 的核心交互体验设计的轻量级 Windows 桌面工具（基于 .NET 10 WPF + Win32 API，零第三方 NuGet 依赖，总大小约 385 KB）。
+<img src="docs/media/icon.png" width="88" height="88" alt="SnipPin Logo" />
 
-## 运行方式
+# SnipPin
 
-直接双击运行已编译的可执行文件：
+**轻量级 Windows 截图 · 录屏 / GIF · 悬浮贴图 · 文件夹参考画布**
 
-`bin\Release\net10.0-windows\SnipPin.exe`
+基于 `.NET 10 WPF` 与 Windows 原生 Win32 / Media Foundation 接口构建 · **零第三方 NuGet 依赖** · 安装包不到 `1 MB`
 
-启动后程序默认驻留在系统托盘（也可通过命令行参数 `--snip` 直接触发截图、`--settings` 直接打开偏好设置）。
+<p>
+  <a href="https://github.com/Visin1991/SnipPin/releases/latest">
+    <img src="https://img.shields.io/github/v/release/Visin1991/SnipPin?color=2A8CFF&label=Release&style=flat-square" alt="Latest Release" />
+  </a>
+  <img src="https://img.shields.io/badge/Platform-Windows%2010%20%2F%2011%20(x64)-0078D6?style=flat-square" alt="Platform" />
+  <img src="https://img.shields.io/badge/Runtime-.NET%2010%20Desktop-512BD4?style=flat-square" alt="Runtime" />
+  <img src="https://img.shields.io/badge/Dependencies-Zero%20NuGet-34C759?style=flat-square" alt="Zero Dependencies" />
+</p>
 
-## 核心功能
+**[⬇️ 下载最新版 SnipPin-Setup.exe](https://github.com/Visin1991/SnipPin/releases/latest)** · [功能概览](#-核心功能) · [快捷键](#-快捷键一览) · [编译与打包](#-编译与打包)
 
-### 1. 智能截图 (`F1`)
-- **自动窗口与子控件识别**：通过 `DwmGetWindowAttribute` + `EnumWindows` / `EnumChildWindows` 瞬时高亮光标下窗口与子控件。
-- **滚轮 / Tab 切换层级**：实时在子控件、窗口、多显示器之间切换。
-- **像素级放大镜与取色器**：支持 `HEX` / `RGB` / `HSL`（按 `Shift` 切换），按 `C` 复制当前像素色值。
-- **精细选区调整**：8 方向控制点缩放（按住 `Shift` 锁定比例）、拖拽移动、方向键 `1px` 微调（`Shift` 为 `10px`，`Ctrl` 调整选区大小）。
-- **历史记录回溯**：按 `,` / `.` 切换历次截图与标注记录。
-- **高 DPI 与多显示器**：声明 `PerMonitorV2`，物理像素 1:1 映射不模糊。
+</div>
 
-### 2. 完整标注工具栏
-- 矩形 / 椭圆（支持轮廓与填充、`Shift` 正方/正圆）
-- 直线 / 箭头（`Shift` 吸附 0° / 45° / 90°）
-- 画笔 / 荧光笔（半透明高亮）
-- 内联文字标注（支持中文输入法、字号、加粗、多行换行，`Ctrl+Enter` 或失焦提交）
-- 马赛克 / 模糊画刷（实时连续涂抹、可调强度）
-- 序号标注（1, 2, 3... 自动递增）
-- 橡皮擦（点击删除任意标注对象）
-- 撤销 / 重做（`Ctrl+Z` / `Ctrl+Y`）
-- 预设调色板 + 线宽 / 字号 / 强度调节面板
+---
 
-### 3. 屏幕录制：MP4 视频与 GIF 动图（零外部依赖）
-- **三种发起方式**：
-  - 在截图界面 (`F1`) 框选后，直接点击工具栏上的 **`MP4`**（或按 `V`）/ **`GIF`**（或按 `G`）按钮；
-  - 全局热键 **`Ctrl + Shift + R`** 直接进入 MP4 视频录制，**`Ctrl + Shift + G`** 直接进入 GIF 录制（录制中再次按下即可停止并保存）；
-  - 系统托盘右键菜单发起/停止录制。
-- **MP4 视频录制**：基于 Windows 原生 Media Foundation (`IMFSinkWriter`) 硬/软编码 H.264，支持 15/24/30/60 FPS 与多档码率（2~12 Mbps），无需安装 ffmpeg。
-- **GIF 动图录制**：纯 C# GIF89a 编码器，内置容差去重（吸收 ClearType/合成器微噪）、全局调色板（GCT）复用、最小 2 次幂调色板与动态 LZW 位宽、透明增量矩形（delta sub-frame）裁剪及 Median-Cut 量化；默认均衡预设（128 色、`10 FPS`、最大宽度 `800 px`），支持「体积优先 / 均衡推荐 / 高画质」三档预设。
-- **录制体验**：框选后先弹出**录制前设置条**（可随时切换 `MP4` / `GIF`、调整画质/色数/码率/帧率/GIF 最大宽度、倒计时 `无 / 3s / 5s` 及鼠标指针开关，并自动记住上次选择）；开始前显示醒目的屏幕中央 **`3 → 2 → 1` 倒计时徽章**（默认 `3 秒`）。录制边框、倒计时与悬浮控制条均启用 `WDA_EXCLUDEFROMCAPTURE`，不会录入画面；支持**暂停/继续**、录制完成弹窗提供**打开 / 收入画布 / 打开目录 / 复制文件 / 另存为**，默认自动复制文件到剪贴板方便直接 `Ctrl+V` 发送。
+## ✨ 界面预览
 
-### 4. 悬浮贴图 (`F3`)
-- **无缝原地贴图**：截图后按 `Ctrl+T` / `F3` 或点击图钉按钮，贴图会在原选区精确像素位置浮起。
-- **剪贴板智能贴图**：
-  - 图片 / 图片文件（PNG/JPG/BMP/GIF/WebP/TIFF）
-  - 颜色代码（`#RGB`、`#RRGGBB`、`#AARRGGBB`、`rgb(...)`、`rgba(...)`）自动渲染为色卡
-  - 纯文本自动渲染为亮色/深色便签卡片
-- **贴图交互**：
-  - 左键拖拽移动、滚轮缩放（10% ~ 800%）、`Ctrl` + 滚轮调节不透明度
-  - `Space` 直接在贴图上进入标注模式
-  - `1` / `2` 向左/右旋转 90°、`3` / `4` 水平/垂直翻转、`0` 重置视图
-  - `C` 取色、`Ctrl+C` 复制、`Ctrl+S` 另存为、`H` 隐藏、`Esc` 关闭
-  - 右键菜单支持缩略图模式、始终置顶、鼠标穿透（`Alt+X` / 全局 `Ctrl+Shift+X` 切换）
+<div align="center">
+  <img src="docs/media/board-dark.png" width="96%" alt="SnipPin 参考画布深色界面（一体化菜单标题栏、彩色分组框与卡片文字描述）" />
+  <br />
+  <sub>一体化 <code>32px</code> 深色标题栏（折叠式 <b>文件 / 编辑 / 视图 / 窗口</b> 菜单） · 彩色分组框 · 正向自适应卡片描述 · 便签与色卡</sub>
+</div>
 
-### 5. PureRef 风格参考画布（`F4`）
-- **文件夹即工程**：每个参考工程就是一个普通文件夹，布局与状态以相对路径原子保存在 `snippin.board.json`，缩略图与视频封面缓存放在 `.snippin/thumbs/`（不污染素材，对 Git / 网盘 / NAS 同步友好）。
-- **图片 + GIF + MP4 同屏预览**：
-  - 静态图片支持 **视口裁剪 + 缩略图/原图 LOD 分级加载（LRU 缓存）**；
-  - GIF 使用帧合成器正确播放透明增量动画；
-  - MP4 基于原生 **`IMFSourceReader`** 逐帧解码渲染（不用 `MediaElement`），在任意缩放、旋转、翻转、透明度、灰度下都能流畅播放，选中视频卡片可拖进度条、切倍速（`0.5× ~ 2.0×`）和循环开关；
-  - 屏幕外动图与视频自动暂停解码，最多同时激活有限解码器，控制 CPU 与内存占用。
-- **常用美术操作**：中键/右键/`Space+左键`平移、滚轮按鼠标位置缩放、框选多选、角点等比缩放（`Shift` 自由拉伸）、`G` 灰度查看、`H`/`V` 翻转、`[`/`]` 旋转、层级/对齐/自动排列（`Auto Pack`）、锁定、`Ctrl+Z`/`Ctrl+Y` 撤销重做、置顶与鼠标穿透、文字便签与色卡。
-- **工作流联动**：截图工具栏 **`画布`（`Ctrl+B`）**、贴图右键 **「收入参考画布」**、录屏完成弹窗 **「收入画布」** 一键入板；拖入文件自动复制进工程目录；外部新增/删除文件自动同步并标记缺失占位（支持重定位）；支持一键**另存为新工程文件夹**与**打包导出 `.zip`**。
+<br />
 
-### 6. 安装、卸载与自动更新
-- **安装向导 (`SnipPin-Setup.exe`)**：单文件安装程序，默认安装至 `%LocalAppData%\Programs\SnipPin`（无需管理员权限），自动检测已安装版本并支持无损覆盖升级（保留个人配置、快捷方式与自启设置）。
-- **卸载程序 (`Uninstall.exe`)**：注册到 Windows「设置 → 应用 → 已安装的应用」，支持可选删除 `%AppData%\SnipPin` 个人配置，清理更新缓存并在退出后自动删除安装目录。
-- **应用内更新**：通过 GitHub Releases API 检查更新（托盘右键「检查更新...」、偏好设置「立即检查更新」、关于窗口），支持后台静默检查、下载进度展示、SHA-256 校验与一键静默升级重启。
+<div align="center">
+  <img src="docs/media/board-demo.gif" width="88%" alt="分组框拖拽联动与灰度对比演示 GIF" />
+  <br />
+  <sub>演示：拖住分组框标题整体移动内部素材、动态切换灰度对比（本 GIF 由 SnipPin 内置 <code>AnimatedGifEncoder</code> 生成）</sub>
+</div>
 
-### 7. 全局热键（可在“偏好设置”自定义）
+<br />
+
+<table>
+  <tr>
+    <td width="50%" align="center">
+      <img src="docs/media/board-light.png" width="100%" alt="浅色画布主题" />
+      <br />
+      <sub>浅色画布主题（描述胶囊与分组标题自适应配色）</sub>
+    </td>
+    <td width="50%" align="center">
+      <img src="docs/media/recording-and-pin.png" width="100%" alt="录前设置条、倒计时与桌面贴图" />
+      <br />
+      <sub>录前参数条 + 3→2→1 居中倒计时 · 桌面文本/色卡贴图</sub>
+    </td>
+  </tr>
+</table>
+
+---
+
+## 🚀 核心功能
+
+### 1. 智能截图（`F1`）与标注
+- **自动窗口与控件识别**：`DwmGetWindowAttribute` + `EnumWindows` / `EnumChildWindows` 实时高亮光标下窗口与子控件，滚轮 / `Tab` 切换层级。
+- **像素级放大镜与取色**：支持 `HEX` / `RGB` / `HSL`（按 `Shift` 切换），按 `C` 复制色值。
+- **无残影精细调整**：8 方向控制点缩放（`Shift` 锁定比例）、拖拽移动、方向键 `1px` 微调（`Shift` `10px`，`Ctrl` 调大小）；拖动或调整选区期间画面完全通透，不残留旧画面遮挡内容。
+- **完整标注工具栏**：矩形 / 椭圆（轮廓或填充）、直线 / 箭头（`Shift` 吸附角度）、画笔 / 荧光笔、内联文字（支持中文输入法、加粗、字号、多行换行）、马赛克 / 模糊画刷、递增序号标注、橡皮擦、撤销/重做（`Ctrl+Z` / `Ctrl+Y`）及历史记录回溯（`,` / `.`）。
+- **高 DPI 多显示器**：声明 `PerMonitorV2`，物理像素 1:1 映射。
+
+### 2. 零依赖屏幕录制：MP4 与 GIF
+- **三种发起方式**：截图工具栏点击 **`MP4`**（`V`）/ **`GIF`**（`G`）；全局热键 **`Ctrl + Shift + R`** / **`Ctrl + Shift + G`**；托盘右键菜单。
+- **录前参数条与倒计时**：框选后先弹出可拖动的参数条，自由切换 `MP4` / `GIF`、画质预设、颜色数 / 码率、帧率、GIF 最大宽度、倒计时（`无 / 3 秒 / 5 秒`，默认 `3 秒`）与录制鼠标开关，并自动记忆选择；开录前居中显示大号 **`3 → 2 → 1`** 倒计时（均启用 `WDA_EXCLUDEFROMCAPTURE`，不会录入画面）。
+- **原生 MP4 编码**：基于 Media Foundation (`IMFSinkWriter`) H.264 硬/软编码（`15/24/30/60 FPS`，`2~12 Mbps`），无需安装 ffmpeg。
+- **精简 GIF89a 编码**：纯 C# 实现，内置容差去重、全局调色板复用、最小 2 次幂调色板、动态 LZW 位宽、透明增量帧裁剪及 Median-Cut 量化；默认均衡预设（128 色、`10 FPS`、`800 px`），支持「体积优先 / 均衡推荐 / 高画质」。
+- **录制完成后**：弹窗支持打开、**收入画布**、打开目录、复制文件、另存为，并默认将文件复制到剪贴板方便直接粘贴发送。
+
+### 3. 桌面悬浮贴图（`F3`）
+- **原地贴图 & 剪贴板贴图**：截图后按 `Ctrl+T` / `F3` 原地浮起；也可直接贴出剪贴板里的图片、图片文件、颜色代码（自动渲染色卡）或纯文本（渲染为亮/深色便签卡）。
+- **随时复制文字**：文本卡、色卡以及从画布带描述贴出的图片均会记住原始文字，右键菜单顶部提供「**复制文字**」（快捷键 **`Ctrl+Shift+C`**）。
+- **灵活操控**：拖拽移动、滚轮缩放（`10%~800%`）、`Ctrl`+滚轮调透明度、`Space` 直接标注、`1`/`2` 旋转、`3`/`4` 翻转、`0` 重置、`C` 取色、`Ctrl+C` 复制图像、`Ctrl+S` 另存为、缩略图模式、始终置顶与鼠标穿透（`Alt+X` / 全局 `Ctrl+Shift+X`）。
+
+### 4. 文件夹参考画布（`F4`）
+- **文件夹即工程**：每个参考工程就是一个普通文件夹，布局、分组、便签与描述以相对路径原子写入 `snippin.board.json`，缩略图与视频封面缓存于 `.snippin/thumbs/`，方便备份、网盘同步与团队分享。
+- **一体化 `32px` 深色标题栏**：将图标、折叠式菜单（**文件 / 编辑 / 视图 / 窗口**）、工程名、素材状态与窗口按钮整合为单行标题栏，最大化贴合工作区不遮挡任务栏。
+- **图片 + GIF + MP4 同屏流畅预览**：
+  - 静态图片支持视口裁剪与缩略图 / 原图分级加载（LRU 缓存）；
+  - GIF 完整合成透明增量帧；
+  - MP4 基于原生 `IMFSourceReader` 逐帧解码，在任意缩放、旋转、翻转、透明度、灰度下均可流畅播放，选中视频卡片可拖进度条、切倍速（`0.5× ~ 2.0×`）与循环播放；
+  - 屏外动图与视频自动暂停解码，限制并发解码器数量节省资源。
+- **卡片绑定文字描述**：双击标签或按 `F2` 为图片 / GIF / 视频 / 色卡添加显示在正上方的描述胶囊，旋转或翻转卡片时文字依然正向可读，自适应深浅画布背景，拖拽标签即带着卡片一起移动。
+- **彩色分组框**：选中素材按 **`Ctrl+G`** 一键建组（或 `文件 → 新建分组框`）；支持双击/`F2` 重命名、6 色主题、贴合内部素材、锁定及 `Ctrl+Shift+G` 仅解散分组保留素材；拖标题栏或边框整体移动，框内空白处照常框选；自动排列会跳过已分组素材以免打乱布局。
+- **双向联动与文字复制**：
+  - 截图（`Ctrl+B`）、贴图右键「收入参考画布」、录屏完成弹窗「收入画布」均可一键入板；
+  - 反向选中画布里的图片 / GIF / 视频（取当前帧并保留变换）/ 便签 / 色卡，按 **`T`** 或右键「**贴到桌面**」即刻弹出置顶贴图；
+  - 画布 **`Ctrl+C`** 智能复制（便签 → 纯文本，多选纯便签/色卡 → 合并文本，色卡 → HEX，图片 → 位图，GIF/视频 → 文件）；
+  - 支持拖入自动入库、外部文件实时同步、缺失占位重定位、**另存为新工程文件夹**与**打包导出 `.zip`**。
+
+### 5. 安装、卸载与自动更新
+- **`SnipPin-Setup.exe`**：单文件免管理员安装向导（默认 `%LocalAppData%\Programs\SnipPin`），支持无损覆盖升级并保留个人配置与开机自启。
+- **`Uninstall.exe`**：注册至 Windows「已安装的应用」，可选删除 `%AppData%\SnipPin` 配置并在退出后自动清理目录。
+- **应用内更新**：通过 GitHub Releases API 后台静默检查、下载进度展示、SHA-256 完整性校验与一键升级重启（右键托盘 →「检查更新...」）。
+
+---
+
+## ⌨️ 快捷键一览
+
+<details open>
+<summary><b>全局热键（可在“偏好设置”中自定义）</b></summary>
+
 | 功能 | 默认快捷键 |
 | --- | --- |
 | 截图 | `F1` |
@@ -78,20 +116,45 @@
 | 从剪贴板贴图 | `F3` |
 | 打开参考画布 | `F4` |
 | 显示 / 隐藏全部贴图 | `Shift + F3` |
-| 切换全部贴图鼠标穿透 | `Ctrl + Shift + X` |
+| 切换鼠标穿透 | `Ctrl + Shift + X` |
 
-配置持久化保存在 `%AppData%\SnipPin\config.json`。
+</details>
 
-## 自行编译
+<details>
+<summary><b>参考画布常用快捷键</b></summary>
+
+| 操作 | 快捷键 |
+| --- | --- |
+| 打开 / 保存 / 另存为工程 | `Ctrl+O` / `Ctrl+S` / `Ctrl+Shift+S` |
+| 导入素材 / 粘贴 / 复制 / 刷新目录 | `Ctrl+I` / `Ctrl+V` / `Ctrl+C` / `F5` |
+| 撤销 / 重做 / 全选 / 删除 | `Ctrl+Z` / `Ctrl+Y` / `Ctrl+A` / `Delete` |
+| 编辑文字描述或分组名 / 贴到桌面 | `F2` / `T` |
+| 打组 / 解散分组 | `Ctrl+G` / `Ctrl+Shift+G` |
+| 灰度查看 / 锁定 / 水平翻转 / 垂直翻转 / 旋转 | `G` / `L` / `H` / `V` / `[` `]` |
+| 适配全部 / 播放或暂停动图与视频 | `F`（`Home`） / `Space` |
+
+</details>
+
+<details>
+<summary><b>命令行参数与配置位置</b></summary>
+
+- `--snip`：启动即触发截图
+- `--board`：启动即打开参考画布
+- `--settings`：启动即打开偏好设置
+- 配置文件：`%AppData%\SnipPin\config.json`
+
+</details>
+
+---
+
+## 🛠️ 编译与打包
+
+环境要求：Windows 10/11 (x64) + `.NET 10 SDK`
 
 ```powershell
+# 编译主程序
 dotnet build SnipPin.csproj -c Release
-```
 
-## 打包安装程序与卸载程序
-
-```powershell
+# 构建单文件安装程序（输出至 dist\SnipPin-Setup.exe，内置 SnipPin.exe 与 Uninstall.exe）
 powershell -NoProfile -ExecutionPolicy Bypass -File .\build-installer.ps1 -Configuration Release
 ```
-
-构建完成后，单文件安装程序输出在 `dist\SnipPin-Setup.exe`（内嵌单文件 `SnipPin.exe` 与 `Uninstall.exe`，目标机器需安装 .NET 10 Desktop Runtime）。

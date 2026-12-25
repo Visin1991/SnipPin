@@ -11,7 +11,8 @@ public enum BoardItemType
     Gif = 1,
     Video = 2,
     Note = 3,
-    Color = 4
+    Color = 4,
+    Group = 5
 }
 
 public sealed class BoardCamera
