@@ -17,6 +17,7 @@ public partial class App : Application
     private SettingsWindow? _settingsWindow;
     private AboutWindow? _aboutWindow;
     private UpdateDialog? _updateDialog;
+    private BoardWindow? _boardWindow;
     private bool _checkingUpdates;
 
     private ScreenRecorderService? _activeRecorder;
@@ -61,6 +62,7 @@ public partial class App : Application
             onStopRecording: () => _ = StopRecordingAsync(),
             isRecording: () => _activeRecorder != null || _countdownCts != null,
             onPin: PinFromClipboard,
+            onOpenBoard: f => OpenBoard(f),
             onTogglePins: () => PinManager.ToggleAllVisibility(),
             onToggleClickThrough: ToggleClickThroughAll,
             onOpenSettings: OpenSettings,
@@ -101,6 +103,8 @@ public partial class App : Application
                 Dispatcher.BeginInvoke(() => StartSnip(false));
             else if (string.Equals(arg, "--settings", StringComparison.OrdinalIgnoreCase))
                 Dispatcher.BeginInvoke(OpenSettings);
+            else if (string.Equals(arg, "--board", StringComparison.OrdinalIgnoreCase))
+                Dispatcher.BeginInvoke(() => OpenBoard(null));
         }
 
         // Silent background update check shortly after launch
@@ -168,6 +172,7 @@ public partial class App : Application
         HotkeyService.Register("录制视频 (MP4)", cfg.HotkeyRecordVideo, () => Dispatcher.BeginInvoke(() => ToggleOrStartRecord(RecordFormat.Mp4)));
         HotkeyService.Register("录制 GIF", cfg.HotkeyRecordGif, () => Dispatcher.BeginInvoke(() => ToggleOrStartRecord(RecordFormat.Gif)));
         HotkeyService.Register("贴图", cfg.HotkeyPin, () => Dispatcher.BeginInvoke(PinFromClipboard));
+        HotkeyService.Register("参考画布", cfg.HotkeyBoard, () => Dispatcher.BeginInvoke(() => OpenBoard(null)));
         HotkeyService.Register("显示/隐藏贴图", cfg.HotkeyTogglePins, () => Dispatcher.BeginInvoke(() => PinManager.ToggleAllVisibility()));
         HotkeyService.Register("切换鼠标穿透", cfg.HotkeyToggleClickThrough, () => Dispatcher.BeginInvoke(ToggleClickThroughAll));
     }
@@ -207,6 +212,9 @@ public partial class App : Application
             {
                 case SnipAction.Pin when res.Image != null:
                     PinManager.PinImageExact(res.Image, res.ScreenRect, "截图贴图");
+                    break;
+                case SnipAction.SendToBoard when res.Image != null:
+                    SendBitmapToBoard(res.Image, "Snip");
                     break;
                 case SnipAction.RecordVideo:
                     _ = BeginRecordingAsync(res.ScreenRect, RecordFormat.Mp4);
@@ -380,8 +388,63 @@ public partial class App : Application
 
     private void ToggleClickThroughAll()
     {
+        if (_boardWindow is { IsClickThrough: true })
+        {
+            _boardWindow.SetClickThrough(false);
+            TrayService.ShowTip("鼠标穿透", "已恢复参考画布鼠标操作");
+            return;
+        }
         PinManager.ToggleClickThroughAll();
         TrayService.ShowTip("鼠标穿透", PinManager.HasClickThrough ? "所有贴图已设为鼠标穿透" : "已恢复所有贴图鼠标操作");
+    }
+
+    public string EnsureActiveBoardFolder()
+    {
+        string dir = ConfigService.Config.ActiveBoardFolder;
+        if (string.IsNullOrWhiteSpace(dir))
+            dir = Path.Combine(ConfigService.Config.SaveDirectory, "DefaultBoard");
+        if (!Directory.Exists(dir))
+            Directory.CreateDirectory(dir);
+        return dir;
+    }
+
+    public BoardWindow OpenBoard(string? folder = null)
+    {
+        string target = !string.IsNullOrWhiteSpace(folder) ? folder : EnsureActiveBoardFolder();
+        if (_boardWindow != null)
+        {
+            if (!string.IsNullOrWhiteSpace(folder) && !string.Equals(_boardWindow.CurrentProjectDir, target, StringComparison.OrdinalIgnoreCase))
+                _boardWindow.LoadProject(target);
+            if (_boardWindow.WindowState == WindowState.Minimized)
+                _boardWindow.WindowState = WindowState.Normal;
+            _boardWindow.Activate();
+            return _boardWindow;
+        }
+
+        var win = new BoardWindow(ConfigService, target);
+        _boardWindow = win;
+        win.Closed += (_, _) => _boardWindow = null;
+        win.Show();
+        return win;
+    }
+
+    public void SendBitmapToBoard(System.Windows.Media.Imaging.BitmapSource bitmap, string prefix = "Snip")
+    {
+        var board = OpenBoard(null);
+        // Ensure loaded before adding if newly created
+        if (board.IsLoaded)
+            board.AddBitmapFromSnip(bitmap, prefix);
+        else
+            board.Loaded += (_, _) => board.AddBitmapFromSnip(bitmap, prefix);
+    }
+
+    public void SendFileToBoard(string filePath)
+    {
+        var board = OpenBoard(null);
+        if (board.IsLoaded)
+            board.AddMediaFile(filePath);
+        else
+            board.Loaded += (_, _) => board.AddMediaFile(filePath);
     }
 
     private void OpenSettings()
@@ -418,6 +481,8 @@ public partial class App : Application
         CloseRecordingChrome();
         _activeRecorder?.Dispose();
         _activeRecorder = null;
+        try { _boardWindow?.Close(); } catch { }
+        _boardWindow = null;
         PinManager?.CloseAll();
         TrayService?.Dispose();
         HotkeyService?.Dispose();

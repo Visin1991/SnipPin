@@ -1,0 +1,1336 @@
+using System;
+using System.Collections.Generic;
+using System.Collections.Specialized;
+using System.Diagnostics;
+using System.IO;
+using System.Linq;
+using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Input;
+using System.Windows.Interop;
+using System.Windows.Media;
+using System.Windows.Media.Imaging;
+using System.Windows.Threading;
+using SnipPin.Models;
+using SnipPin.Native;
+using SnipPin.Services;
+using Clipboard = System.Windows.Clipboard;
+using DataFormats = System.Windows.DataFormats;
+using DragEventArgs = System.Windows.DragEventArgs;
+using KeyEventArgs = System.Windows.Input.KeyEventArgs;
+using MessageBox = System.Windows.MessageBox;
+using MouseEventArgs = System.Windows.Input.MouseEventArgs;
+
+namespace SnipPin.Windows;
+
+public partial class BoardWindow : Window
+{
+    private readonly ConfigService _configService;
+    private readonly DispatcherTimer _saveTimer;
+    private readonly DispatcherTimer _watcherDebounceTimer;
+    private readonly DispatcherTimer _videoUiTimer;
+    private readonly DispatcherTimer _toastTimer;
+
+    private string _projectDir = string.Empty;
+    private BoardDocument _doc = new();
+    private BoardThumbnailService? _thumbs;
+    private BoardMediaHost? _media;
+    private FileSystemWatcher? _watcher;
+
+    private readonly Stack<BoardDocument> _undoStack = new();
+    private readonly Stack<BoardDocument> _redoStack = new();
+
+    // Interaction state
+    private bool _isPanning;
+    private bool _isDraggingItems;
+    private bool _isResizing;
+    private bool _isMarquee;
+    private bool _rightDownMoved;
+    private Point _pointerDownScreen;
+    private Point _lastPanScreen;
+    private Point _marqueeStartWorld;
+    private Dictionary<string, Point> _dragOrigins = new();
+    private BoardItem? _resizeItem;
+    private int _resizeCorner;
+    private Rect _resizeStartRect;
+    private Point _resizeStartWorld;
+    private bool _draggingVideoSlider;
+    private BoardItem? _editingNote;
+    private bool _isClickThrough;
+    private IntPtr _hwnd;
+    private bool _dirty;
+
+    public string CurrentProjectDir => _projectDir;
+    public bool IsClickThrough => _isClickThrough;
+
+    public BoardWindow(ConfigService configService, string initialProjectDir)
+    {
+        InitializeComponent();
+        _configService = configService;
+
+        _saveTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(700) };
+        _saveTimer.Tick += (_, _) => SaveNow();
+
+        _watcherDebounceTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(450) };
+        _watcherDebounceTimer.Tick += (_, _) =>
+        {
+            _watcherDebounceTimer.Stop();
+            SyncFolderChanges();
+        };
+
+        _videoUiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
+        _videoUiTimer.Tick += (_, _) => UpdateVideoScrubber();
+
+        _toastTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(2100) };
+        _toastTimer.Tick += (_, _) =>
+        {
+            _toastTimer.Stop();
+            ToastBorder.Visibility = Visibility.Collapsed;
+        };
+
+        SourceInitialized += (_, _) => _hwnd = new WindowInteropHelper(this).Handle;
+        Loaded += (_, _) =>
+        {
+            LoadProject(initialProjectDir);
+            Surface.Focus();
+            _videoUiTimer.Start();
+        };
+        Closed += (_, _) => CleanupProject(saveFirst: true);
+        SizeChanged += (_, _) =>
+        {
+            Surface.SyncMediaVisibility();
+            Surface.InvalidateVisual();
+        };
+
+        Drop += OnCanvasDrop;
+        DragOver += (_, e) =>
+        {
+            e.Effects = e.Data.GetDataPresent(DataFormats.FileDrop) ? System.Windows.DragDropEffects.Copy : System.Windows.DragDropEffects.None;
+            e.Handled = true;
+        };
+
+        Surface.MouseWheel += OnSurfaceMouseWheel;
+        Surface.MouseDown += OnSurfaceMouseDown;
+        Surface.MouseMove += OnSurfaceMouseMove;
+        Surface.MouseUp += OnSurfaceMouseUp;
+        PreviewKeyDown += OnBoardPreviewKeyDown;
+    }
+
+    public void LoadProject(string projectDir)
+    {
+        if (string.IsNullOrWhiteSpace(projectDir)) return;
+        projectDir = Path.GetFullPath(projectDir);
+        CleanupProject(saveFirst: !string.IsNullOrEmpty(_projectDir));
+
+        _projectDir = projectDir;
+        _doc = BoardStorageService.LoadOrCreate(_projectDir);
+
+        _thumbs = new BoardThumbnailService(_projectDir);
+        _thumbs.ThumbnailReady += _ => Dispatcher.BeginInvoke(() => Surface.InvalidateVisual());
+
+        _media = new BoardMediaHost(_projectDir);
+        _media.FrameUpdated += () => Dispatcher.BeginInvoke(() => Surface.InvalidateVisual());
+
+        _undoStack.Clear();
+        _redoStack.Clear();
+        Surface.SetSelection(new HashSet<string>());
+        Surface.Bind(_doc, _thumbs, _media);
+
+        // Scan for any unregistered media dropped externally into folder
+        int added = AutoImportUnregistered(showToast: false);
+        if (added > 0)
+            MarkDirty();
+
+        StartFolderWatcher(_projectDir);
+        RecordRecentProject(_projectDir);
+
+        TxtProjectName.Text = _doc.Name;
+        Title = $"SnipPin 参考画布 — {_doc.Name}";
+        UpdateStatusText();
+        Surface.SyncMediaVisibility();
+        Surface.InvalidateVisual();
+
+        if (_doc.Items.Count > 0 && Math.Abs(_doc.Camera.Zoom - 1.0) < 0.001 && _doc.Camera.PanX == 0 && _doc.Camera.PanY == 0)
+            Dispatcher.BeginInvoke(FitAll);
+    }
+
+    public void AddBitmapFromSnip(BitmapSource bitmap, string prefix = "Snip")
+    {
+        if (string.IsNullOrEmpty(_projectDir)) return;
+        PushUndo();
+        string rel = BoardStorageService.SaveBitmapIntoProject(_projectDir, bitmap, prefix);
+        var origin = BoardStorageService.FindNextPlacementOrigin(_doc, Math.Min(560, bitmap.PixelWidth), Math.Min(420, bitmap.PixelHeight));
+        double w = bitmap.PixelWidth;
+        double h = bitmap.PixelHeight;
+        if (w > 640) { h *= 640.0 / w; w = 640; }
+
+        var item = new BoardItem
+        {
+            Type = BoardItemType.Image,
+            File = rel,
+            X = origin.X,
+            Y = origin.Y,
+            Width = Math.Max(48, w),
+            Height = Math.Max(36, h),
+            NaturalWidth = bitmap.PixelWidth,
+            NaturalHeight = bitmap.PixelHeight,
+            ZIndex = BoardStorageService.NextZIndex(_doc)
+        };
+        _doc.Items.Add(item);
+        _thumbs?.QueueThumbnailLoad(item);
+        Surface.SetSelection(new HashSet<string> { item.Id });
+        CenterCameraOn(item.GetWorldBounds());
+        MarkDirty();
+        UpdateStatusText();
+        ShowToast($"已收入画布：{Path.GetFileName(rel)}");
+    }
+
+    public void AddMediaFile(string sourcePath, Point? worldPos = null)
+    {
+        if (string.IsNullOrEmpty(_projectDir) || !File.Exists(sourcePath)) return;
+        var type = BoardStorageService.ClassifyFile(sourcePath);
+        if (!type.HasValue) return;
+
+        PushUndo();
+        string rel = BoardStorageService.ImportFileIntoProject(_projectDir, sourcePath);
+        string full = BoardStorageService.ResolveItemPath(_projectDir, new BoardItem { File = rel });
+
+        var item = new BoardItem
+        {
+            Type = type.Value,
+            File = rel,
+            ZIndex = BoardStorageService.NextZIndex(_doc),
+            AutoPlay = true,
+            Loop = true,
+            Muted = true
+        };
+        BoardThumbnailService.ProbeDimensions(item, full);
+
+        double w = item.NaturalWidth > 0 ? item.NaturalWidth : 400;
+        double h = item.NaturalHeight > 0 ? item.NaturalHeight : 280;
+        if (w > 640) { h *= 640.0 / w; w = 640; }
+        item.Width = Math.Max(64, w);
+        item.Height = Math.Max(48, h);
+
+        var pos = worldPos ?? BoardStorageService.FindNextPlacementOrigin(_doc, item.Width, item.Height);
+        item.X = pos.X;
+        item.Y = pos.Y;
+
+        _doc.Items.Add(item);
+        _thumbs?.QueueThumbnailLoad(item);
+        Surface.SetSelection(new HashSet<string> { item.Id });
+        if (!worldPos.HasValue)
+            CenterCameraOn(item.GetWorldBounds());
+        Surface.SyncMediaVisibility();
+        MarkDirty();
+        UpdateStatusText();
+        ShowToast($"已添加 {Path.GetFileName(rel)}");
+    }
+
+    public void SetClickThrough(bool enable)
+    {
+        _isClickThrough = enable;
+        BtnClickThrough.IsChecked = enable;
+        if (_hwnd != IntPtr.Zero)
+            Win32.SetClickThrough(_hwnd, enable);
+        if (enable)
+            App.CurrentApp.TrayService.ShowTip("画布鼠标穿透已开启", "按全局 Ctrl+Shift+X 或右键托盘图标恢复");
+    }
+
+    private void StartFolderWatcher(string dir)
+    {
+        try
+        {
+            _watcher = new FileSystemWatcher(dir)
+            {
+                IncludeSubdirectories = true,
+                NotifyFilter = NotifyFilters.FileName | NotifyFilters.LastWrite | NotifyFilters.Size
+            };
+            FileSystemEventHandler handler = (_, e) =>
+            {
+                if (e.FullPath.Contains($"{Path.DirectorySeparatorChar}.snippin", StringComparison.OrdinalIgnoreCase))
+                    return;
+                if (e.Name?.Equals(BoardStorageService.ManifestFileName, StringComparison.OrdinalIgnoreCase) == true)
+                    return;
+                if (e.Name?.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) == true)
+                    return;
+                Dispatcher.BeginInvoke(() =>
+                {
+                    _watcherDebounceTimer.Stop();
+                    _watcherDebounceTimer.Start();
+                });
+            };
+            _watcher.Created += handler;
+            _watcher.Deleted += handler;
+            _watcher.Renamed += (s, e) => handler(s, e);
+            _watcher.EnableRaisingEvents = true;
+        }
+        catch { }
+    }
+
+    private void SyncFolderChanges()
+    {
+        if (string.IsNullOrEmpty(_projectDir)) return;
+        BoardStorageService.RefreshMissingFlags(_projectDir, _doc);
+        int added = AutoImportUnregistered(showToast: true);
+        if (added > 0) MarkDirty();
+        UpdateStatusText();
+        Surface.SyncMediaVisibility();
+        Surface.InvalidateVisual();
+    }
+
+    private int AutoImportUnregistered(bool showToast)
+    {
+        var unregistered = BoardStorageService.ScanUnregisteredMedia(_projectDir, _doc);
+        if (unregistered.Count == 0) return 0;
+
+        foreach (var (rel, type) in unregistered)
+        {
+            string full = Path.GetFullPath(Path.Combine(_projectDir, rel));
+            var item = new BoardItem
+            {
+                Type = type,
+                File = rel,
+                ZIndex = BoardStorageService.NextZIndex(_doc),
+                AutoPlay = true,
+                Loop = true
+            };
+            BoardThumbnailService.ProbeDimensions(item, full);
+            double w = item.NaturalWidth > 0 ? item.NaturalWidth : 360;
+            double h = item.NaturalHeight > 0 ? item.NaturalHeight : 240;
+            if (w > 560) { h *= 560.0 / w; w = 560; }
+            item.Width = Math.Max(64, w);
+            item.Height = Math.Max(48, h);
+
+            var pos = BoardStorageService.FindNextPlacementOrigin(_doc, item.Width, item.Height);
+            item.X = pos.X;
+            item.Y = pos.Y;
+            _doc.Items.Add(item);
+            _thumbs?.QueueThumbnailLoad(item);
+        }
+
+        if (showToast)
+            ShowToast($"检测到目录新增 {unregistered.Count} 个素材，已追加至右侧");
+        return unregistered.Count;
+    }
+
+    private void RecordRecentProject(string dir)
+    {
+        var cfg = _configService.Config;
+        cfg.ActiveBoardFolder = dir;
+        cfg.RecentBoardFolders.RemoveAll(p => string.Equals(p, dir, StringComparison.OrdinalIgnoreCase));
+        cfg.RecentBoardFolders.Insert(0, dir);
+        if (cfg.RecentBoardFolders.Count > 10)
+            cfg.RecentBoardFolders.RemoveRange(10, cfg.RecentBoardFolders.Count - 10);
+        _configService.Save(cfg, applyStartup: false);
+    }
+
+    private void CleanupProject(bool saveFirst)
+    {
+        _saveTimer.Stop();
+        _watcherDebounceTimer.Stop();
+        if (saveFirst && _dirty && !string.IsNullOrEmpty(_projectDir))
+            SaveNow();
+
+        _watcher?.Dispose();
+        _watcher = null;
+        _media?.Dispose();
+        _media = null;
+        _thumbs?.Dispose();
+        _thumbs = null;
+    }
+
+    private void MarkDirty()
+    {
+        _dirty = true;
+        _saveTimer.Stop();
+        _saveTimer.Start();
+        TxtStatus.Text = $"{_doc.Items.Count} 项素材 · 待保存";
+    }
+
+    public void SaveNow()
+    {
+        _saveTimer.Stop();
+        if (string.IsNullOrEmpty(_projectDir)) return;
+        try
+        {
+            BoardStorageService.SaveAtomic(_projectDir, _doc);
+            _dirty = false;
+            UpdateStatusText();
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"保存失败：{ex.Message}");
+        }
+    }
+
+    private void UpdateStatusText()
+    {
+        int missing = _doc.Items.Count(i => i.Missing);
+        string missStr = missing > 0 ? $" · {missing} 缺失" : "";
+        TxtStatus.Text = $"{_doc.Items.Count} 项素材{missStr} · {(int)Math.Round(_doc.Camera.Zoom * 100)}%";
+        EmptyHint.Visibility = _doc.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
+    }
+
+    // ─── Mouse & Keyboard Interactions ────────────────────────────────────────
+    private void OnSurfaceMouseWheel(object sender, MouseWheelEventArgs e)
+    {
+        var screenPt = e.GetPosition(Surface);
+        var worldBefore = Surface.ScreenToWorld(screenPt);
+
+        double factor = e.Delta > 0 ? 1.14 : (1.0 / 1.14);
+        double nextZoom = Math.Clamp(_doc.Camera.Zoom * factor, 0.05, 16.0);
+        _doc.Camera.Zoom = nextZoom;
+        _doc.Camera.PanX = screenPt.X - worldBefore.X * nextZoom;
+        _doc.Camera.PanY = screenPt.Y - worldBefore.Y * nextZoom;
+
+        Surface.SyncMediaVisibility();
+        Surface.InvalidateVisual();
+        MarkDirty();
+        e.Handled = true;
+    }
+
+    private void OnSurfaceMouseDown(object sender, MouseButtonEventArgs e)
+    {
+        Surface.Focus();
+        var screenPt = e.GetPosition(Surface);
+        var worldPt = Surface.ScreenToWorld(screenPt);
+        _pointerDownScreen = screenPt;
+        _lastPanScreen = screenPt;
+        _rightDownMoved = false;
+
+        bool spacePan = Keyboard.IsKeyDown(Key.Space);
+
+        // Middle button or Space+Left or Right-drag pans the canvas
+        if (e.ChangedButton == MouseButton.Middle || (e.ChangedButton == MouseButton.Left && spacePan))
+        {
+            _isPanning = true;
+            Surface.CaptureMouse();
+            Cursor = System.Windows.Input.Cursors.SizeAll;
+            return;
+        }
+
+        if (e.ChangedButton == MouseButton.Right)
+        {
+            _isPanning = true;
+            Surface.CaptureMouse();
+            return;
+        }
+
+        if (e.ChangedButton == MouseButton.Left)
+        {
+            // Double-click note to edit
+            if (e.ClickCount == 2)
+            {
+                var dblItem = Surface.HitTestItem(worldPt);
+                if (dblItem?.Type == BoardItemType.Note)
+                {
+                    OpenNoteEditor(dblItem);
+                    return;
+                }
+                if (dblItem != null && (dblItem.Type is BoardItemType.Gif or BoardItemType.Video))
+                {
+                    _media?.TogglePlayPause(dblItem);
+                    Surface.InvalidateVisual();
+                    return;
+                }
+            }
+
+            // Corner handle resize check when single card selected
+            if (Surface.SelectedIds.Count == 1)
+            {
+                var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id));
+                if (sel != null)
+                {
+                    int corner = Surface.HitTestCornerHandle(sel, screenPt);
+                    if (corner > 0)
+                    {
+                        PushUndo();
+                        _isResizing = true;
+                        _resizeItem = sel;
+                        _resizeCorner = corner;
+                        _resizeStartRect = sel.GetWorldBounds();
+                        _resizeStartWorld = worldPt;
+                        Surface.CaptureMouse();
+                        return;
+                    }
+                }
+            }
+
+            var hit = Surface.HitTestItem(worldPt);
+            bool multiKey = (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control)) != 0;
+
+            if (hit != null)
+            {
+                if (multiKey)
+                {
+                    var next = new HashSet<string>(Surface.SelectedIds);
+                    if (!next.Add(hit.Id)) next.Remove(hit.Id);
+                    Surface.SetSelection(next);
+                }
+                else if (!Surface.SelectedIds.Contains(hit.Id))
+                {
+                    Surface.SetSelection(new HashSet<string> { hit.Id });
+                }
+
+                // Prepare dragging selected unlocked items
+                if (Surface.SelectedIds.Count > 0 && _doc.Items.Any(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked))
+                {
+                    _isDraggingItems = true;
+                    _dragOrigins = _doc.Items
+                        .Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked)
+                        .ToDictionary(i => i.Id, i => new Point(i.X, i.Y));
+                    Surface.CaptureMouse();
+                }
+            }
+            else
+            {
+                if (!multiKey) Surface.SetSelection(new HashSet<string>());
+                _isMarquee = true;
+                _marqueeStartWorld = worldPt;
+                Surface.SetMarquee(new Rect(worldPt, worldPt), true);
+                Surface.CaptureMouse();
+            }
+
+            UpdateVideoScrubber();
+        }
+    }
+
+    private void OnSurfaceMouseMove(object sender, MouseEventArgs e)
+    {
+        var screenPt = e.GetPosition(Surface);
+        var worldPt = Surface.ScreenToWorld(screenPt);
+
+        if (_isPanning)
+        {
+            double dx = screenPt.X - _lastPanScreen.X;
+            double dy = screenPt.Y - _lastPanScreen.Y;
+            if ((screenPt - _pointerDownScreen).Length > 4)
+                _rightDownMoved = true;
+            _lastPanScreen = screenPt;
+            _doc.Camera.PanX += dx;
+            _doc.Camera.PanY += dy;
+            Surface.SyncMediaVisibility();
+            Surface.InvalidateVisual();
+            return;
+        }
+
+        if (_isResizing && _resizeItem != null)
+        {
+            double dx = worldPt.X - _resizeStartWorld.X;
+            double dy = worldPt.Y - _resizeStartWorld.Y;
+            bool free = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            ApplyCornerResize(_resizeItem, _resizeCorner, _resizeStartRect, dx, dy, keepAspect: !free);
+            Surface.InvalidateVisual();
+            return;
+        }
+
+        if (_isDraggingItems)
+        {
+            var startW = Surface.ScreenToWorld(_pointerDownScreen);
+            double dx = worldPt.X - startW.X;
+            double dy = worldPt.Y - startW.Y;
+            if (Math.Abs(dx) > 0.5 || Math.Abs(dy) > 0.5)
+            {
+                if (!_dirtyPushDone) { PushUndo(); _dirtyPushDone = true; }
+                foreach (var it in _doc.Items)
+                {
+                    if (_dragOrigins.TryGetValue(it.Id, out var orig))
+                    {
+                        it.X = orig.X + dx;
+                        it.Y = orig.Y + dy;
+                    }
+                }
+                Surface.InvalidateVisual();
+            }
+            return;
+        }
+
+        if (_isMarquee)
+        {
+            var r = new Rect(_marqueeStartWorld, worldPt);
+            Surface.SetMarquee(r, true);
+            var hits = new HashSet<string>();
+            foreach (var it in _doc.Items)
+            {
+                if (r.IntersectsWith(it.GetWorldBounds()))
+                    hits.Add(it.Id);
+            }
+            Surface.SetSelection(hits);
+            return;
+        }
+
+        var hovered = Surface.HitTestItem(worldPt);
+        Surface.SetHovered(hovered?.Id);
+    }
+
+    private bool _dirtyPushDone;
+
+    private void OnSurfaceMouseUp(object sender, MouseButtonEventArgs e)
+    {
+        if (_isPanning)
+        {
+            _isPanning = false;
+            Surface.ReleaseMouseCapture();
+            Cursor = System.Windows.Input.Cursors.Arrow;
+            if (e.ChangedButton == MouseButton.Right && !_rightDownMoved)
+            {
+                OpenContextMenu(e.GetPosition(Surface));
+            }
+            else
+            {
+                MarkDirty();
+            }
+            return;
+        }
+
+        if (_isResizing)
+        {
+            _isResizing = false;
+            _resizeItem = null;
+            Surface.ReleaseMouseCapture();
+            Surface.SyncMediaVisibility();
+            MarkDirty();
+            return;
+        }
+
+        if (_isDraggingItems)
+        {
+            _isDraggingItems = false;
+            _dirtyPushDone = false;
+            Surface.ReleaseMouseCapture();
+            Surface.SyncMediaVisibility();
+            MarkDirty();
+            return;
+        }
+
+        if (_isMarquee)
+        {
+            _isMarquee = false;
+            Surface.SetMarquee(Rect.Empty, false);
+            Surface.ReleaseMouseCapture();
+            UpdateVideoScrubber();
+        }
+    }
+
+    private static void ApplyCornerResize(BoardItem item, int corner, Rect start, double dx, double dy, bool keepAspect)
+    {
+        double l = start.Left, t = start.Top, r = start.Right, b = start.Bottom;
+        switch (corner)
+        {
+            case 1: l += dx; t += dy; break;
+            case 2: r += dx; t += dy; break;
+            case 3: r += dx; b += dy; break;
+            case 4: l += dx; b += dy; break;
+        }
+
+        double nw = Math.Max(32, r - l);
+        double nh = Math.Max(24, b - t);
+
+        if (keepAspect && start.Width > 0 && start.Height > 0)
+        {
+            double aspect = start.Width / start.Height;
+            if (Math.Abs(nw - start.Width) >= Math.Abs(nh - start.Height))
+                nh = Math.Max(24, nw / aspect);
+            else
+                nw = Math.Max(32, nh * aspect);
+        }
+
+        item.X = corner is 1 or 4 ? start.Right - nw : start.Left;
+        item.Y = corner is 1 or 2 ? start.Bottom - nh : start.Top;
+        item.Width = nw;
+        item.Height = nh;
+    }
+
+    private void OnBoardPreviewKeyDown(object sender, KeyEventArgs e)
+    {
+        if (NoteEditorOverlay.Visibility == Visibility.Visible) return;
+
+        bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        var key = e.Key == Key.System ? e.SystemKey : e.Key;
+
+        if (ctrl && key == Key.V) { e.Handled = true; PasteFromClipboard(); return; }
+        if (ctrl && key == Key.S) { e.Handled = true; SaveNow(); ShowToast("已保存工程"); return; }
+        if (ctrl && key == Key.Z) { e.Handled = true; Undo(); return; }
+        if (ctrl && key == Key.Y) { e.Handled = true; Redo(); return; }
+        if (ctrl && key == Key.A) { e.Handled = true; Surface.SetSelection(new HashSet<string>(_doc.Items.Select(i => i.Id))); return; }
+
+        if (key is Key.F or Key.Home) { e.Handled = true; FitSelectedOrAll(); return; }
+        if (key == Key.G) { e.Handled = true; ToggleGrayscaleSelected(); return; }
+        if (key == Key.L) { e.Handled = true; ToggleLockSelected(); return; }
+        if (key == Key.H) { e.Handled = true; FlipSelected(horizontal: true); return; }
+        if (key == Key.V && !ctrl) { e.Handled = true; FlipSelected(horizontal: false); return; }
+        if (key == Key.OemOpenBrackets) { e.Handled = true; RotateSelected(-90); return; }
+        if (key == Key.OemCloseBrackets) { e.Handled = true; RotateSelected(90); return; }
+        if (key == Key.Delete) { e.Handled = true; RemoveSelected(deleteFiles: false); return; }
+        if (key == Key.Space && Surface.SelectedIds.Count == 1)
+        {
+            var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id));
+            if (sel?.Type is BoardItemType.Gif or BoardItemType.Video)
+            {
+                e.Handled = true;
+                _media?.TogglePlayPause(sel);
+                UpdateVideoScrubber();
+                Surface.InvalidateVisual();
+            }
+        }
+    }
+
+    // ─── Context Menu ─────────────────────────────────────────────────────────
+    private void OpenContextMenu(Point screenPt)
+    {
+        var worldPt = Surface.ScreenToWorld(screenPt);
+        var hit = Surface.HitTestItem(worldPt);
+        var menu = new ContextMenu();
+
+        MenuItem Item(string header, Action action, string? gesture = null)
+        {
+            var mi = new MenuItem { Header = header, InputGestureText = gesture ?? string.Empty };
+            mi.Click += (_, _) => action();
+            return mi;
+        }
+
+        if (hit != null)
+        {
+            if (!Surface.SelectedIds.Contains(hit.Id))
+                Surface.SetSelection(new HashSet<string> { hit.Id });
+
+            if (hit.Missing)
+            {
+                menu.Items.Add(Item("重新定位缺失素材...", () => RelinkItem(hit)));
+                menu.Items.Add(new Separator());
+            }
+
+            if (hit.Type is BoardItemType.Gif or BoardItemType.Video)
+            {
+                menu.Items.Add(Item(hit.AutoPlay ? "暂停" : "播放", () => { _media?.TogglePlayPause(hit); Surface.InvalidateVisual(); }, "Space"));
+                if (hit.Type == BoardItemType.Video)
+                {
+                    var speedMenu = new MenuItem { Header = "播放倍速" };
+                    foreach (double sp in new[] { 0.5, 1.0, 1.5, 2.0 })
+                    {
+                        double sv = sp;
+                        speedMenu.Items.Add(Item($"{sv:0.0}×", () => { hit.PlaybackRate = sv; _media?.UpdateVideoOptions(hit); MarkDirty(); }));
+                    }
+                    menu.Items.Add(speedMenu);
+                    menu.Items.Add(Item(hit.Loop ? "关闭循环" : "开启循环", () => { hit.Loop = !hit.Loop; _media?.UpdateVideoOptions(hit); MarkDirty(); }));
+                }
+                menu.Items.Add(new Separator());
+            }
+
+            if (hit.Type == BoardItemType.Note)
+            {
+                menu.Items.Add(Item("编辑便签内容", () => OpenNoteEditor(hit)));
+                menu.Items.Add(Item(hit.DarkTheme ? "切换亮色便签" : "切换深色便签", () => { hit.DarkTheme = !hit.DarkTheme; MarkDirty(); Surface.InvalidateVisual(); }));
+                menu.Items.Add(new Separator());
+            }
+
+            menu.Items.Add(Item("灰度查看 (明暗对比)", ToggleGrayscaleSelected, "G"));
+            menu.Items.Add(Item("水平翻转", () => FlipSelected(true), "H"));
+            menu.Items.Add(Item("垂直翻转", () => FlipSelected(false), "V"));
+            menu.Items.Add(Item("向左旋转 90°", () => RotateSelected(-90), "["));
+            menu.Items.Add(Item("向右旋转 90°", () => RotateSelected(90), "]"));
+
+            var opMenu = new MenuItem { Header = "不透明度" };
+            foreach (double o in new[] { 1.0, 0.85, 0.7, 0.5, 0.3 })
+            {
+                double ov = o;
+                opMenu.Items.Add(Item($"{(int)(ov * 100)}%", () => SetOpacitySelected(ov)));
+            }
+            menu.Items.Add(opMenu);
+
+            var zMenu = new MenuItem { Header = "排列层级" };
+            zMenu.Items.Add(Item("置于顶层", BringSelectedToFront));
+            zMenu.Items.Add(Item("置于底层", SendSelectedToBack));
+            menu.Items.Add(zMenu);
+
+            if (Surface.SelectedIds.Count >= 2)
+            {
+                var alignMenu = new MenuItem { Header = "对齐选中项" };
+                alignMenu.Items.Add(Item("左对齐", () => AlignSelected("Left")));
+                alignMenu.Items.Add(Item("右对齐", () => AlignSelected("Right")));
+                alignMenu.Items.Add(Item("顶对齐", () => AlignSelected("Top")));
+                alignMenu.Items.Add(Item("底对齐", () => AlignSelected("Bottom")));
+                alignMenu.Items.Add(Item("水平居中", () => AlignSelected("CenterX")));
+                alignMenu.Items.Add(Item("垂直居中", () => AlignSelected("CenterY")));
+                menu.Items.Add(alignMenu);
+            }
+
+            menu.Items.Add(Item(hit.Locked ? "解锁" : "锁定位置", ToggleLockSelected, "L"));
+            menu.Items.Add(new Separator());
+
+            if (!string.IsNullOrEmpty(hit.File))
+            {
+                string full = BoardStorageService.ResolveItemPath(_projectDir, hit);
+                menu.Items.Add(Item("在资源管理器中定位", () =>
+                {
+                    if (File.Exists(full))
+                        Process.Start("explorer.exe", $"/select,\"{full}\"");
+                }));
+                menu.Items.Add(Item("复制图像/文件到剪贴板", () => CopyItemToClipboard(hit)));
+            }
+            menu.Items.Add(Item("从画布移除", () => RemoveSelected(deleteFiles: false), "Delete"));
+            if (!string.IsNullOrEmpty(hit.File) && !hit.Missing)
+                menu.Items.Add(Item("移除并删除源文件...", () => RemoveSelected(deleteFiles: true)));
+        }
+        else
+        {
+            menu.Items.Add(Item("粘贴剪贴板内容", PasteFromClipboard, "Ctrl+V"));
+            menu.Items.Add(Item("导入图片 / GIF / 视频...", () => ImportFilesAt(worldPt)));
+            menu.Items.Add(Item("新建文字便签", () => CreateNoteAt(worldPt)));
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Item("自动排列全部素材", () => { PushUndo(); BoardStorageService.AutoPackLayout(_doc.Items); FitAll(); MarkDirty(); }));
+            menu.Items.Add(Item("适配全部内容", FitAll, "F"));
+            menu.Items.Add(Item(_doc.Camera.ShowGrid ? "隐藏背景网格点" : "显示背景网格点", () => { _doc.Camera.ShowGrid = !_doc.Camera.ShowGrid; MarkDirty(); Surface.InvalidateVisual(); }));
+
+            var bgMenu = new MenuItem { Header = "画布背景色" };
+            foreach (var (label, hex) in new[] { ("深灰（PureRef 默认）", "#23252A"), ("纯黑", "#141518"), ("中性灰", "#3E424B"), ("浅灰", "#E6EAF2") })
+            {
+                bgMenu.Items.Add(Item(label, () => { _doc.Camera.BackgroundHex = hex; MarkDirty(); Surface.InvalidateVisual(); }));
+            }
+            menu.Items.Add(bgMenu);
+            menu.Items.Add(new Separator());
+            menu.Items.Add(Item("刷新目录检测新增文件", SyncFolderChanges));
+            menu.Items.Add(Item("打开工程文件夹", () => Process.Start("explorer.exe", _projectDir)));
+        }
+
+        menu.PlacementTarget = Surface;
+        menu.IsOpen = true;
+    }
+
+    // ─── Board Actions ────────────────────────────────────────────────────────
+    private void ToggleGrayscaleSelected()
+    {
+        if (Surface.SelectedIds.Count == 0) return;
+        PushUndo();
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)))
+            it.Grayscale = !it.Grayscale;
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void ToggleLockSelected()
+    {
+        if (Surface.SelectedIds.Count == 0) return;
+        PushUndo();
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)))
+            it.Locked = !it.Locked;
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void FlipSelected(bool horizontal)
+    {
+        if (Surface.SelectedIds.Count == 0) return;
+        PushUndo();
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked))
+        {
+            if (horizontal) it.FlipX = !it.FlipX;
+            else it.FlipY = !it.FlipY;
+        }
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void RotateSelected(double delta)
+    {
+        if (Surface.SelectedIds.Count == 0) return;
+        PushUndo();
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked))
+            it.Rotation = (it.Rotation + delta) % 360;
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void SetOpacitySelected(double opacity)
+    {
+        PushUndo();
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)))
+            it.Opacity = opacity;
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void BringSelectedToFront()
+    {
+        PushUndo();
+        int next = BoardStorageService.NextZIndex(_doc);
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)).OrderBy(i => i.ZIndex))
+            it.ZIndex = next++;
+        BoardStorageService.NormalizeZIndices(_doc);
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void SendSelectedToBack()
+    {
+        PushUndo();
+        int z = -Surface.SelectedIds.Count;
+        foreach (var it in _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)).OrderBy(i => i.ZIndex))
+            it.ZIndex = z++;
+        BoardStorageService.NormalizeZIndices(_doc);
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void AlignSelected(string mode)
+    {
+        var list = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)).ToList();
+        if (list.Count < 2) return;
+        PushUndo();
+        BoardStorageService.AlignItems(list, mode);
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void RemoveSelected(bool deleteFiles)
+    {
+        var targets = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)).ToList();
+        if (targets.Count == 0) return;
+
+        if (deleteFiles && MessageBox.Show(this, $"确定移除选中的 {targets.Count} 项并删除磁盘上的源文件吗？此操作不可撤销。", "删除确认", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+            return;
+
+        PushUndo();
+        foreach (var it in targets)
+        {
+            _media?.RemoveItem(it.Id);
+            _thumbs?.InvalidateItem(it.Id);
+            _doc.Items.Remove(it);
+            if (deleteFiles && !string.IsNullOrEmpty(it.File))
+            {
+                string full = BoardStorageService.ResolveItemPath(_projectDir, it);
+                try { if (File.Exists(full)) File.Delete(full); } catch { }
+            }
+        }
+        Surface.SetSelection(new HashSet<string>());
+        MarkDirty();
+        UpdateStatusText();
+        UpdateVideoScrubber();
+        Surface.InvalidateVisual();
+    }
+
+    private void RelinkItem(BoardItem item)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "重新定位素材文件",
+            Filter = "媒体文件|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.gif;*.mp4;*.mov;*.wmv;*.mkv;*.avi|所有文件|*.*"
+        };
+        if (dlg.ShowDialog(this) == true)
+        {
+            string rel = BoardStorageService.ImportFileIntoProject(_projectDir, dlg.FileName);
+            item.File = rel;
+            item.Missing = false;
+            _thumbs?.InvalidateItem(item.Id);
+            _thumbs?.QueueThumbnailLoad(item);
+            MarkDirty();
+            UpdateStatusText();
+            Surface.InvalidateVisual();
+        }
+    }
+
+    private void CopyItemToClipboard(BoardItem item)
+    {
+        string full = BoardStorageService.ResolveItemPath(_projectDir, item);
+        if (!File.Exists(full)) return;
+        if (item.Type == BoardItemType.Image)
+        {
+            var bi = new BitmapImage();
+            bi.BeginInit();
+            bi.CacheOption = BitmapCacheOption.OnLoad;
+            bi.UriSource = new Uri(full);
+            bi.EndInit();
+            bi.Freeze();
+            ScreenCaptureService.CopyBitmapToClipboard(bi);
+            ShowToast("已复制图片到剪贴板");
+        }
+        else
+        {
+            Clipboard.SetFileDropList(new StringCollection { full });
+            ShowToast("已复制文件到剪贴板");
+        }
+    }
+
+    private void PasteFromClipboard()
+    {
+        var center = Surface.ScreenToWorld(new Point(Surface.ActualWidth * 0.5, Surface.ActualHeight * 0.5));
+        if (Clipboard.ContainsFileDropList())
+        {
+            int idx = 0;
+            foreach (string? f in Clipboard.GetFileDropList())
+            {
+                if (!string.IsNullOrEmpty(f) && File.Exists(f))
+                    AddMediaFile(f, new Point(center.X + idx * 24, center.Y + idx * 24));
+                idx++;
+            }
+            return;
+        }
+        if (Clipboard.ContainsImage())
+        {
+            var img = Clipboard.GetImage();
+            if (img != null)
+            {
+                var wb = new WriteableBitmap(img);
+                wb.Freeze();
+                AddBitmapFromSnip(wb, "Paste");
+            }
+            return;
+        }
+        if (Clipboard.ContainsText())
+        {
+            string txt = Clipboard.GetText().Trim();
+            if (ColorHelper.TryParseColor(txt, out var col))
+            {
+                PushUndo();
+                var item = new BoardItem
+                {
+                    Type = BoardItemType.Color,
+                    ColorHex = ColorHelper.Format(col, ColorFormatMode.Hex),
+                    X = center.X - 110,
+                    Y = center.Y - 56,
+                    Width = 220,
+                    Height = 112,
+                    ZIndex = BoardStorageService.NextZIndex(_doc)
+                };
+                _doc.Items.Add(item);
+                Surface.SetSelection(new HashSet<string> { item.Id });
+                MarkDirty();
+                UpdateStatusText();
+                Surface.InvalidateVisual();
+                return;
+            }
+            if (!string.IsNullOrWhiteSpace(txt))
+            {
+                CreateNoteAt(new Point(center.X - 140, center.Y - 70), txt);
+            }
+        }
+    }
+
+    private void OnCanvasDrop(object sender, DragEventArgs e)
+    {
+        if (!e.Data.GetDataPresent(DataFormats.FileDrop)) return;
+        if (e.Data.GetData(DataFormats.FileDrop) is not string[] files) return;
+
+        var dropWorld = Surface.ScreenToWorld(e.GetPosition(Surface));
+        for (int i = 0; i < files.Length; i++)
+            AddMediaFile(files[i], new Point(dropWorld.X + i * 28, dropWorld.Y + i * 28));
+    }
+
+    private void CreateNoteAt(Point worldPt, string initialText = "")
+    {
+        PushUndo();
+        var item = new BoardItem
+        {
+            Type = BoardItemType.Note,
+            X = worldPt.X,
+            Y = worldPt.Y,
+            Width = 280,
+            Height = 140,
+            Text = initialText,
+            DarkTheme = ColorHelper.IsLightColor(ColorHelper.ParseHexOrDefault(_doc.Camera.BackgroundHex, Color.FromRgb(35, 37, 42))) == false,
+            ZIndex = BoardStorageService.NextZIndex(_doc)
+        };
+        _doc.Items.Add(item);
+        Surface.SetSelection(new HashSet<string> { item.Id });
+        MarkDirty();
+        UpdateStatusText();
+        Surface.InvalidateVisual();
+        if (string.IsNullOrEmpty(initialText))
+            OpenNoteEditor(item);
+    }
+
+    private void OpenNoteEditor(BoardItem item)
+    {
+        _editingNote = item;
+        TxtNoteInput.Text = item.Text;
+        NoteEditorOverlay.Visibility = Visibility.Visible;
+        TxtNoteInput.Focus();
+        TxtNoteInput.SelectAll();
+    }
+
+    private void NoteSave_Click(object sender, RoutedEventArgs e)
+    {
+        if (_editingNote != null)
+        {
+            _editingNote.Text = TxtNoteInput.Text;
+            MarkDirty();
+            Surface.InvalidateVisual();
+        }
+        _editingNote = null;
+        NoteEditorOverlay.Visibility = Visibility.Collapsed;
+        Surface.Focus();
+    }
+
+    private void NoteCancel_Click(object sender, RoutedEventArgs e)
+    {
+        _editingNote = null;
+        NoteEditorOverlay.Visibility = Visibility.Collapsed;
+        Surface.Focus();
+    }
+
+    private void NoteInput_KeyDown(object sender, KeyEventArgs e)
+    {
+        if (e.Key == Key.Escape) { e.Handled = true; NoteCancel_Click(sender, e); }
+        else if (e.Key == Key.Enter && (Keyboard.Modifiers & ModifierKeys.Control) != 0) { e.Handled = true; NoteSave_Click(sender, e); }
+    }
+
+    private void FitSelectedOrAll()
+    {
+        var targets = Surface.SelectedIds.Count > 0
+            ? _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)).ToList()
+            : _doc.Items;
+        var bounds = BoardStorageService.ComputeCombinedBounds(targets);
+        if (bounds.IsEmpty) return;
+        FitBounds(bounds);
+    }
+
+    private void FitAll()
+    {
+        var bounds = BoardStorageService.ComputeCombinedBounds(_doc.Items);
+        if (bounds.IsEmpty) return;
+        FitBounds(bounds);
+    }
+
+    private void FitBounds(Rect bounds)
+    {
+        double vw = Math.Max(100, Surface.ActualWidth);
+        double vh = Math.Max(100, Surface.ActualHeight);
+        double pad = 48;
+        double zx = (vw - pad * 2) / Math.Max(1, bounds.Width);
+        double zy = (vh - pad * 2) / Math.Max(1, bounds.Height);
+        double z = Math.Clamp(Math.Min(zx, zy), 0.05, 4.0);
+        _doc.Camera.Zoom = z;
+        _doc.Camera.PanX = vw * 0.5 - (bounds.X + bounds.Width * 0.5) * z;
+        _doc.Camera.PanY = vh * 0.5 - (bounds.Y + bounds.Height * 0.5) * z;
+        Surface.SyncMediaVisibility();
+        Surface.InvalidateVisual();
+        MarkDirty();
+    }
+
+    private void CenterCameraOn(Rect bounds)
+    {
+        double vw = Math.Max(100, Surface.ActualWidth);
+        double vh = Math.Max(100, Surface.ActualHeight);
+        double z = _doc.Camera.Zoom;
+        _doc.Camera.PanX = vw * 0.5 - (bounds.X + bounds.Width * 0.5) * z;
+        _doc.Camera.PanY = vh * 0.5 - (bounds.Y + bounds.Height * 0.5) * z;
+        Surface.SyncMediaVisibility();
+        Surface.InvalidateVisual();
+    }
+
+    // ─── Undo / Redo ──────────────────────────────────────────────────────────
+    private void PushUndo()
+    {
+        _undoStack.Push(_doc.SnapshotLayout());
+        _redoStack.Clear();
+        if (_undoStack.Count > 50)
+        {
+            var arr = _undoStack.ToArray();
+            _undoStack.Clear();
+            for (int i = 49; i >= 0; i--) _undoStack.Push(arr[i]);
+        }
+    }
+
+    private void Undo()
+    {
+        if (_undoStack.Count == 0) return;
+        _redoStack.Push(_doc.SnapshotLayout());
+        _doc = _undoStack.Pop();
+        RebindAfterHistory();
+    }
+
+    private void Redo()
+    {
+        if (_redoStack.Count == 0) return;
+        _undoStack.Push(_doc.SnapshotLayout());
+        _doc = _redoStack.Pop();
+        RebindAfterHistory();
+    }
+
+    private void RebindAfterHistory()
+    {
+        BoardStorageService.RefreshMissingFlags(_projectDir, _doc);
+        Surface.Bind(_doc, _thumbs, _media);
+        Surface.SyncMediaVisibility();
+        MarkDirty();
+        UpdateStatusText();
+    }
+
+    // ─── Video Scrubber ───────────────────────────────────────────────────────
+    private void UpdateVideoScrubber()
+    {
+        if (Surface.SelectedIds.Count == 1)
+        {
+            var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id));
+            if (sel?.Type == BoardItemType.Video && !sel.Missing && _media != null)
+            {
+                var (isPlaying, pos, dur) = _media.GetVideoState(sel.Id);
+                double total = dur > 0 ? dur : Math.Max(0.1, sel.DurationSeconds);
+                VideoBar.Visibility = Visibility.Visible;
+                BtnVidPlay.Content = sel.AutoPlay && isPlaying ? "❚❚" : "▶";
+                BtnVidSpeed.Content = $"{sel.PlaybackRate:0.0}×";
+                if (!_draggingVideoSlider)
+                {
+                    VidSlider.Maximum = Math.Max(0.1, total);
+                    VidSlider.Value = Math.Clamp(pos, 0, VidSlider.Maximum);
+                }
+                TxtVidTime.Text = $"{TimeSpan.FromSeconds(pos):mm\\:ss} / {TimeSpan.FromSeconds(total):mm\\:ss}";
+                return;
+            }
+        }
+        VideoBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void VidPlayPause_Click(object sender, RoutedEventArgs e)
+    {
+        var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id) && i.Type == BoardItemType.Video);
+        if (sel != null)
+        {
+            _media?.TogglePlayPause(sel);
+            MarkDirty();
+            UpdateVideoScrubber();
+            Surface.InvalidateVisual();
+        }
+    }
+
+    private void VidSpeed_Click(object sender, RoutedEventArgs e)
+    {
+        var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id) && i.Type == BoardItemType.Video);
+        if (sel == null) return;
+        double[] speeds = { 0.5, 1.0, 1.5, 2.0 };
+        int idx = Array.FindIndex(speeds, s => Math.Abs(s - sel.PlaybackRate) < 0.05);
+        sel.PlaybackRate = speeds[(idx + 1) % speeds.Length];
+        _media?.UpdateVideoOptions(sel);
+        MarkDirty();
+        UpdateVideoScrubber();
+    }
+
+    private void VidSlider_DragStart(object sender, MouseButtonEventArgs e) => _draggingVideoSlider = true;
+    private void VidSlider_DragEnd(object sender, MouseButtonEventArgs e)
+    {
+        _draggingVideoSlider = false;
+        var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id) && i.Type == BoardItemType.Video);
+        if (sel != null) _media?.SeekVideo(sel, VidSlider.Value);
+    }
+
+    private void VidSlider_ValueChanged(object sender, RoutedPropertyChangedEventArgs<double> e)
+    {
+        if (_draggingVideoSlider)
+        {
+            var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id) && i.Type == BoardItemType.Video);
+            if (sel != null) _media?.SeekVideo(sel, e.NewValue);
+        }
+    }
+
+    // ─── Header Buttons ───────────────────────────────────────────────────────
+    private void OpenProject_Click(object sender, RoutedEventArgs e)
+    {
+        using var dlg = new System.Windows.Forms.FolderBrowserDialog
+        {
+            Description = "选择或新建参考画布工程文件夹",
+            SelectedPath = _projectDir
+        };
+        if (dlg.ShowDialog() == System.Windows.Forms.DialogResult.OK)
+            LoadProject(dlg.SelectedPath);
+    }
+
+    private void Recent_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        var list = _configService.Config.RecentBoardFolders.Where(Directory.Exists).ToList();
+        if (list.Count == 0)
+        {
+            menu.Items.Add(new MenuItem { Header = "(暂无最近工程)", IsEnabled = false });
+        }
+        else
+        {
+            foreach (string dir in list)
+            {
+                string d = dir;
+                var mi = new MenuItem { Header = $"{new DirectoryInfo(d).Name}  —  {d}" };
+                mi.Click += (_, _) => LoadProject(d);
+                menu.Items.Add(mi);
+            }
+        }
+        menu.PlacementTarget = BtnRecent;
+        menu.IsOpen = true;
+    }
+
+    private void ImportFiles_Click(object sender, RoutedEventArgs e)
+    {
+        var center = Surface.ScreenToWorld(new Point(Surface.ActualWidth * 0.5, Surface.ActualHeight * 0.5));
+        ImportFilesAt(center);
+    }
+
+    private void ImportFilesAt(Point worldPt)
+    {
+        var dlg = new Microsoft.Win32.OpenFileDialog
+        {
+            Title = "导入参考素材",
+            Multiselect = true,
+            Filter = "所有支持媒体|*.png;*.jpg;*.jpeg;*.bmp;*.webp;*.tif;*.tiff;*.gif;*.mp4;*.mov;*.m4v;*.wmv;*.mkv;*.avi|图片|*.png;*.jpg;*.jpeg;*.bmp;*.webp|GIF 动图|*.gif|视频|*.mp4;*.mov;*.m4v;*.wmv;*.mkv;*.avi"
+        };
+        if (dlg.ShowDialog(this) == true)
+        {
+            for (int i = 0; i < dlg.FileNames.Length; i++)
+                AddMediaFile(dlg.FileNames[i], new Point(worldPt.X + i * 28, worldPt.Y + i * 28));
+        }
+    }
+
+    private void AddNote_Click(object sender, RoutedEventArgs e)
+    {
+        var center = Surface.ScreenToWorld(new Point(Surface.ActualWidth * 0.5, Surface.ActualHeight * 0.5));
+        CreateNoteAt(new Point(center.X - 140, center.Y - 70));
+    }
+
+    private void AutoPack_Click(object sender, RoutedEventArgs e)
+    {
+        if (_doc.Items.Count == 0) return;
+        PushUndo();
+        BoardStorageService.AutoPackLayout(_doc.Items);
+        FitAll();
+        MarkDirty();
+        ShowToast("已自动排列素材");
+    }
+
+    private void FitAll_Click(object sender, RoutedEventArgs e) => FitAll();
+    private void Topmost_Click(object sender, RoutedEventArgs e) => Topmost = BtnTopmost.IsChecked == true;
+    private void ClickThrough_Click(object sender, RoutedEventArgs e) => SetClickThrough(BtnClickThrough.IsChecked == true);
+    private void OpenFolder_Click(object sender, RoutedEventArgs e)
+    {
+        if (Directory.Exists(_projectDir))
+            Process.Start("explorer.exe", _projectDir);
+    }
+
+    private void ExportZip_Click(object sender, RoutedEventArgs e)
+    {
+        var dlg = new Microsoft.Win32.SaveFileDialog
+        {
+            Title = "导出参考画布工程包",
+            Filter = "ZIP 工程包 (*.zip)|*.zip",
+            DefaultExt = ".zip",
+            FileName = $"{_doc.Name}.zip"
+        };
+        if (dlg.ShowDialog(this) == true)
+        {
+            try
+            {
+                int count = BoardStorageService.ExportToZip(_projectDir, _doc, dlg.FileName);
+                ShowToast($"已打包 {count} 个文件至 {Path.GetFileName(dlg.FileName)}");
+            }
+            catch (Exception ex)
+            {
+                MessageBox.Show(this, $"打包失败：{ex.Message}", "导出错误", MessageBoxButton.OK, MessageBoxImage.Error);
+            }
+        }
+    }
+
+    private void ShowToast(string msg)
+    {
+        ToastText.Text = msg;
+        ToastBorder.Visibility = Visibility.Visible;
+        _toastTimer.Stop();
+        _toastTimer.Start();
+    }
+}

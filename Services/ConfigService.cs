@@ -81,8 +81,11 @@ public sealed class ConfigService
         if (string.IsNullOrWhiteSpace(cfg.UpdateRepoName))
             cfg.UpdateRepoName = AppConfig.Default.UpdateRepoName;
         cfg.IgnoredUpdateVersion ??= string.Empty;
+        cfg.ActiveBoardFolder ??= string.Empty;
+        cfg.RecentBoardFolders ??= new System.Collections.Generic.List<string>();
         cfg.HotkeySnip ??= AppConfig.Default.HotkeySnip;
         cfg.HotkeyPin ??= AppConfig.Default.HotkeyPin;
+        cfg.HotkeyBoard ??= AppConfig.Default.HotkeyBoard;
         cfg.HotkeyTogglePins ??= AppConfig.Default.HotkeyTogglePins;
         cfg.HotkeyToggleClickThrough ??= AppConfig.Default.HotkeyToggleClickThrough;
         cfg.HotkeyQuickSave ??= AppConfig.Default.HotkeyQuickSave;

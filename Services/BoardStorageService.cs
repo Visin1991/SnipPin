@@ -1,0 +1,382 @@
+using System;
+using System.Collections.Generic;
+using System.IO;
+using System.IO.Compression;
+using System.Linq;
+using System.Text.Json;
+using System.Windows;
+using SnipPin.Models;
+
+namespace SnipPin.Services;
+
+public static class BoardStorageService
+{
+    public const string ManifestFileName = "snippin.board.json";
+    public const string CacheFolderName = ".snippin";
+    public const string ThumbsFolderName = "thumbs";
+
+    private static readonly JsonSerializerOptions JsonOptions = new()
+    {
+        WriteIndented = true,
+        PropertyNameCaseInsensitive = true
+    };
+
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png", ".jpg", ".jpeg", ".bmp", ".webp", ".tif", ".tiff"
+    };
+
+    private static readonly HashSet<string> GifExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".gif"
+    };
+
+    private static readonly HashSet<string> VideoExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".mp4", ".mov", ".m4v", ".wmv", ".mkv", ".avi"
+    };
+
+    public static BoardItemType? ClassifyFile(string path)
+    {
+        string ext = Path.GetExtension(path);
+        if (ImageExtensions.Contains(ext)) return BoardItemType.Image;
+        if (GifExtensions.Contains(ext)) return BoardItemType.Gif;
+        if (VideoExtensions.Contains(ext)) return BoardItemType.Video;
+        return null;
+    }
+
+    public static string GetManifestPath(string projectDir) => Path.Combine(projectDir, ManifestFileName);
+    public static string GetThumbsDir(string projectDir) => Path.Combine(projectDir, CacheFolderName, ThumbsFolderName);
+
+    public static BoardDocument LoadOrCreate(string projectDir)
+    {
+        if (!Directory.Exists(projectDir))
+            Directory.CreateDirectory(projectDir);
+
+        string manifestPath = GetManifestPath(projectDir);
+        BoardDocument doc;
+        if (File.Exists(manifestPath))
+        {
+            try
+            {
+                string json = File.ReadAllText(manifestPath);
+                doc = JsonSerializer.Deserialize<BoardDocument>(json, JsonOptions) ?? NewDocument(projectDir);
+            }
+            catch
+            {
+                doc = NewDocument(projectDir);
+            }
+        }
+        else
+        {
+            doc = NewDocument(projectDir);
+        }
+
+        doc.Camera ??= new BoardCamera();
+        doc.Items ??= new List<BoardItem>();
+        if (string.IsNullOrWhiteSpace(doc.Name))
+            doc.Name = new DirectoryInfo(projectDir).Name;
+
+        doc.Camera.Zoom = Math.Clamp(doc.Camera.Zoom, 0.05, 16.0);
+        if (string.IsNullOrWhiteSpace(doc.Camera.BackgroundHex))
+            doc.Camera.BackgroundHex = "#23252A";
+
+        // Validate file existence flags (relative path check)
+        RefreshMissingFlags(projectDir, doc);
+
+        // Normalize Z-index ordering cleanly
+        NormalizeZIndices(doc);
+
+        return doc;
+    }
+
+    private static BoardDocument NewDocument(string projectDir) => new()
+    {
+        SchemaVersion = 1,
+        Name = new DirectoryInfo(projectDir).Name,
+        UpdatedAtUtc = DateTime.UtcNow,
+        Camera = new BoardCamera(),
+        Items = new List<BoardItem>()
+    };
+
+    public static void SaveAtomic(string projectDir, BoardDocument doc)
+    {
+        if (!Directory.Exists(projectDir))
+            Directory.CreateDirectory(projectDir);
+
+        doc.UpdatedAtUtc = DateTime.UtcNow;
+        doc.SchemaVersion = 1;
+
+        string targetPath = GetManifestPath(projectDir);
+        string tmpPath = targetPath + ".tmp";
+
+        string json = JsonSerializer.Serialize(doc, JsonOptions);
+        using (var fs = new FileStream(tmpPath, FileMode.Create, FileAccess.Write, FileShare.None))
+        using (var sw = new StreamWriter(fs, new System.Text.UTF8Encoding(false)))
+        {
+            sw.Write(json);
+            sw.Flush();
+            fs.Flush(flushToDisk: true);
+        }
+
+        if (File.Exists(targetPath))
+            File.Replace(tmpPath, targetPath, null);
+        else
+            File.Move(tmpPath, targetPath);
+    }
+
+    public static string ResolveItemPath(string projectDir, BoardItem item)
+    {
+        if (string.IsNullOrWhiteSpace(item.File)) return string.Empty;
+        if (Path.IsPathRooted(item.File)) return item.File;
+        return Path.GetFullPath(Path.Combine(projectDir, item.File));
+    }
+
+    public static void RefreshMissingFlags(string projectDir, BoardDocument doc)
+    {
+        foreach (var item in doc.Items)
+        {
+            if (item.Type is BoardItemType.Note or BoardItemType.Color)
+            {
+                item.Missing = false;
+                continue;
+            }
+            string full = ResolveItemPath(projectDir, item);
+            item.Missing = string.IsNullOrEmpty(full) || !File.Exists(full);
+        }
+    }
+
+    public static void NormalizeZIndices(BoardDocument doc)
+    {
+        var sorted = doc.Items.OrderBy(i => i.ZIndex).ToList();
+        for (int i = 0; i < sorted.Count; i++)
+            sorted[i].ZIndex = i;
+    }
+
+    public static int NextZIndex(BoardDocument doc)
+        => doc.Items.Count == 0 ? 0 : doc.Items.Max(i => i.ZIndex) + 1;
+
+    /// <summary>
+    /// Finds media files in projectDir (excluding .snippin cache) that are not yet tracked in doc.Items.
+    /// </summary>
+    public static List<(string RelativePath, BoardItemType Type)> ScanUnregisteredMedia(string projectDir, BoardDocument doc)
+    {
+        var results = new List<(string, BoardItemType)>();
+        if (!Directory.Exists(projectDir)) return results;
+
+        var tracked = new HashSet<string>(
+            doc.Items
+                .Where(i => !string.IsNullOrWhiteSpace(i.File))
+                .Select(i => NormalizeRelative(i.File)),
+            StringComparer.OrdinalIgnoreCase);
+
+        foreach (string file in Directory.EnumerateFiles(projectDir, "*.*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(projectDir, file);
+            if (rel.StartsWith(CacheFolderName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || rel.StartsWith(CacheFolderName + "/", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (rel.Equals(ManifestFileName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var type = ClassifyFile(file);
+            if (!type.HasValue) continue;
+
+            string norm = NormalizeRelative(rel);
+            if (!tracked.Contains(norm))
+                results.Add((norm, type.Value));
+        }
+
+        return results;
+    }
+
+    /// <summary>
+    /// Copies an external file into projectDir (deduplicating filename collisions) and returns the relative path.
+    /// If the file is already inside projectDir, returns its existing relative path directly.
+    /// </summary>
+    public static string ImportFileIntoProject(string projectDir, string sourcePath)
+    {
+        if (!Directory.Exists(projectDir))
+            Directory.CreateDirectory(projectDir);
+
+        string fullProject = Path.GetFullPath(projectDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        string fullSrc = Path.GetFullPath(sourcePath);
+
+        if (fullSrc.StartsWith(fullProject, StringComparison.OrdinalIgnoreCase))
+            return NormalizeRelative(Path.GetRelativePath(projectDir, fullSrc));
+
+        string fileName = Path.GetFileName(fullSrc);
+        string stem = Path.GetFileNameWithoutExtension(fileName);
+        string ext = Path.GetExtension(fileName);
+        foreach (char c in Path.GetInvalidFileNameChars())
+            stem = stem.Replace(c, '_');
+
+        string destPath = Path.Combine(projectDir, stem + ext);
+        int idx = 1;
+        while (File.Exists(destPath))
+        {
+            destPath = Path.Combine(projectDir, $"{stem}_{idx}{ext}");
+            idx++;
+        }
+
+        File.Copy(fullSrc, destPath, overwrite: false);
+        return NormalizeRelative(Path.GetRelativePath(projectDir, destPath));
+    }
+
+    public static string SaveBitmapIntoProject(string projectDir, System.Windows.Media.Imaging.BitmapSource bmp, string prefix = "Snip")
+    {
+        if (!Directory.Exists(projectDir))
+            Directory.CreateDirectory(projectDir);
+
+        string stem = $"{prefix}_{DateTime.Now:yyyy-MM-dd_HH-mm-ss}";
+        string destPath = Path.Combine(projectDir, stem + ".png");
+        int idx = 1;
+        while (File.Exists(destPath))
+        {
+            destPath = Path.Combine(projectDir, $"{stem}_{idx}.png");
+            idx++;
+        }
+
+        ScreenCaptureService.SaveBitmapToFile(bmp, destPath);
+        return NormalizeRelative(Path.GetRelativePath(projectDir, destPath));
+    }
+
+    public static string NormalizeRelative(string rel) => rel.Replace('\\', '/');
+
+    /// <summary>
+    /// Exports board manifest + all referenced media (excluding thumbnail cache) into a shareable ZIP archive.
+    /// </summary>
+    public static int ExportToZip(string projectDir, BoardDocument doc, string outputZipPath)
+    {
+        string? outDir = Path.GetDirectoryName(outputZipPath);
+        if (!string.IsNullOrEmpty(outDir) && !Directory.Exists(outDir))
+            Directory.CreateDirectory(outDir);
+
+        SaveAtomic(projectDir, doc);
+
+        int count = 0;
+        if (File.Exists(outputZipPath)) File.Delete(outputZipPath);
+
+        using var zip = ZipFile.Open(outputZipPath, ZipArchiveMode.Create);
+        string manifestPath = GetManifestPath(projectDir);
+        if (File.Exists(manifestPath))
+        {
+            zip.CreateEntryFromFile(manifestPath, ManifestFileName, CompressionLevel.Optimal);
+            count++;
+        }
+
+        var added = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in doc.Items)
+        {
+            if (item.Type is BoardItemType.Note or BoardItemType.Color) continue;
+            if (string.IsNullOrWhiteSpace(item.File)) continue;
+
+            string norm = NormalizeRelative(item.File);
+            if (!added.Add(norm)) continue;
+
+            string full = ResolveItemPath(projectDir, item);
+            if (File.Exists(full))
+            {
+                zip.CreateEntryFromFile(full, norm, CompressionLevel.Fastest);
+                count++;
+            }
+        }
+        return count;
+    }
+
+    /// <summary>
+    /// Computes a clean shelf-packed layout for items (PureRef-style Auto Pack).
+    /// </summary>
+    public static void AutoPackLayout(IList<BoardItem> items, double gap = 18.0)
+    {
+        if (items.Count == 0) return;
+
+        // Calculate target row width from total area for a pleasing ~16:10 board aspect ratio
+        double totalArea = 0;
+        double maxW = 0;
+        foreach (var it in items)
+        {
+            totalArea += Math.Max(64, it.Width + gap) * Math.Max(64, it.Height + gap);
+            if (it.Width > maxW) maxW = it.Width;
+        }
+        double targetRowW = Math.Max(maxW + gap, Math.Sqrt(totalArea * 1.55));
+
+        // Sort tallest-first for compact shelves
+        var ordered = items.OrderByDescending(i => i.Height).ToList();
+        double curX = 0, curY = 0, rowH = 0;
+
+        foreach (var it in ordered)
+        {
+            if (curX > 0 && curX + it.Width > targetRowW)
+            {
+                curX = 0;
+                curY += rowH + gap;
+                rowH = 0;
+            }
+            if (!it.Locked)
+            {
+                it.X = curX;
+                it.Y = curY;
+            }
+            curX += it.Width + gap;
+            if (it.Height > rowH) rowH = it.Height;
+        }
+    }
+
+    public static void AlignItems(IList<BoardItem> items, string mode)
+    {
+        var unlocked = items.Where(i => !i.Locked).ToList();
+        if (unlocked.Count < 2) return;
+
+        switch (mode)
+        {
+            case "Left":
+                double minX = unlocked.Min(i => i.X);
+                foreach (var it in unlocked) it.X = minX;
+                break;
+            case "Right":
+                double maxR = unlocked.Max(i => i.X + i.Width);
+                foreach (var it in unlocked) it.X = maxR - it.Width;
+                break;
+            case "Top":
+                double minY = unlocked.Min(i => i.Y);
+                foreach (var it in unlocked) it.Y = minY;
+                break;
+            case "Bottom":
+                double maxB = unlocked.Max(i => i.Y + i.Height);
+                foreach (var it in unlocked) it.Y = maxB - it.Height;
+                break;
+            case "CenterX":
+                double avgCx = unlocked.Average(i => i.X + i.Width * 0.5);
+                foreach (var it in unlocked) it.X = avgCx - it.Width * 0.5;
+                break;
+            case "CenterY":
+                double avgCy = unlocked.Average(i => i.Y + i.Height * 0.5);
+                foreach (var it in unlocked) it.Y = avgCy - it.Height * 0.5;
+                break;
+        }
+    }
+
+    public static Rect ComputeCombinedBounds(IEnumerable<BoardItem> items)
+    {
+        double minX = double.MaxValue, minY = double.MaxValue;
+        double maxX = double.MinValue, maxY = double.MinValue;
+        bool any = false;
+        foreach (var it in items)
+        {
+            any = true;
+            if (it.X < minX) minX = it.X;
+            if (it.Y < minY) minY = it.Y;
+            if (it.X + it.Width > maxX) maxX = it.X + it.Width;
+            if (it.Y + it.Height > maxY) maxY = it.Y + it.Height;
+        }
+        return any ? new Rect(minX, minY, Math.Max(1, maxX - minX), Math.Max(1, maxY - minY)) : Rect.Empty;
+    }
+
+    public static Point FindNextPlacementOrigin(BoardDocument doc, double newW, double newH, double gap = 24.0)
+    {
+        if (doc.Items.Count == 0) return new Point(0, 0);
+        var b = ComputeCombinedBounds(doc.Items);
+        return new Point(b.Right + gap, b.Top);
+    }
+}

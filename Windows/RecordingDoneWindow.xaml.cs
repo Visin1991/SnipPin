@@ -85,6 +85,14 @@ public partial class RecordingDoneWindow : Window
         InfoText.Text = "已复制到剪贴板，可直接 Ctrl+V 发送";
     }
 
+    private void ToBoard_Click(object sender, RoutedEventArgs e)
+    {
+        _autoCloseTimer.Stop();
+        if (File.Exists(_filePath))
+            App.CurrentApp.SendFileToBoard(_filePath);
+        Close();
+    }
+
     private void SaveAs_Click(object sender, RoutedEventArgs e)
     {
         _autoCloseTimer.Stop();

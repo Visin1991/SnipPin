@@ -21,6 +21,7 @@ public sealed class TrayService : IDisposable
     private readonly Action _onStopRecording;
     private readonly Func<bool> _isRecording;
     private readonly Action _onPin;
+    private readonly Action<string?> _onOpenBoard;
     private readonly Action _onTogglePins;
     private readonly Action _onToggleClickThrough;
     private readonly Action _onOpenSettings;
@@ -40,6 +41,7 @@ public sealed class TrayService : IDisposable
         Action onStopRecording,
         Func<bool> isRecording,
         Action onPin,
+        Action<string?> onOpenBoard,
         Action onTogglePins,
         Action onToggleClickThrough,
         Action onOpenSettings,
@@ -57,6 +59,7 @@ public sealed class TrayService : IDisposable
         _onStopRecording = onStopRecording;
         _isRecording = isRecording;
         _onPin = onPin;
+        _onOpenBoard = onOpenBoard;
         _onTogglePins = onTogglePins;
         _onToggleClickThrough = onToggleClickThrough;
         _onOpenSettings = onOpenSettings;
@@ -125,6 +128,22 @@ public sealed class TrayService : IDisposable
             menu.Items.Add($"录制 GIF 动图  ({cfg.HotkeyRecordGif.ToDisplayString()})", null, (_, _) => _onRecordGif());
         }
         menu.Items.Add($"贴图  ({cfg.HotkeyPin.ToDisplayString()})", null, (_, _) => _onPin());
+        menu.Items.Add($"参考画布  ({cfg.HotkeyBoard.ToDisplayString()})", null, (_, _) => _onOpenBoard(null));
+
+        if (cfg.RecentBoardFolders.Count > 0)
+        {
+            var recentMenu = new ToolStripMenuItem("最近参考工程");
+            foreach (string folder in cfg.RecentBoardFolders)
+            {
+                if (!Directory.Exists(folder)) continue;
+                string f = folder;
+                var ri = new ToolStripMenuItem($"{new DirectoryInfo(f).Name}  —  {f}");
+                ri.Click += (_, _) => _onOpenBoard(f);
+                recentMenu.DropDownItems.Add(ri);
+            }
+            if (recentMenu.DropDownItems.Count > 0)
+                menu.Items.Add(recentMenu);
+        }
         menu.Items.Add(new ToolStripSeparator());
 
         var togglePins = new ToolStripMenuItem($"显示/隐藏所有贴图  ({cfg.HotkeyTogglePins.ToDisplayString()})")

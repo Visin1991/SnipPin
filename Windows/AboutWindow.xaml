@@ -33,6 +33,7 @@
                         <Run FontWeight="SemiBold" Foreground="#1565C0">Ctrl + Shift + R</Run><Run> — 区域录制视频 (MP4 / H.264) / 再次按下停止</Run><LineBreak/>
                         <Run FontWeight="SemiBold" Foreground="#1565C0">Ctrl + Shift + G</Run><Run> — 区域录制 GIF 动图 / 再次按下停止</Run><LineBreak/>
                         <Run FontWeight="SemiBold" Foreground="#1565C0">F3</Run><Run> — 从剪贴板贴图（图片 / 文件 / 颜色代码 / 文本便签）</Run><LineBreak/>
+                        <Run FontWeight="SemiBold" Foreground="#1565C0">F4</Run><Run> — 打开参考画布（PureRef 风格，图片 / GIF / MP4 统一管理）</Run><LineBreak/>
                         <Run FontWeight="SemiBold" Foreground="#1565C0">Shift + F3</Run><Run> — 显示 / 隐藏全部贴图</Run><LineBreak/>
                         <Run FontWeight="SemiBold" Foreground="#1565C0">Ctrl + Shift + S</Run><Run> — 快速截图并保存到默认目录</Run><LineBreak/>
                         <Run FontWeight="SemiBold" Foreground="#1565C0">Ctrl + Shift + X</Run><Run> — 切换全部贴图鼠标穿透</Run>

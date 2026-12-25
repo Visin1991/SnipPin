@@ -36,7 +36,8 @@ public enum SnipAction
     Save,
     CopyColor,
     RecordVideo,
-    RecordGif
+    RecordGif,
+    SendToBoard
 }
 
 public partial class SnipOverlayWindow : Window
@@ -867,6 +868,19 @@ public partial class SnipOverlayWindow : Window
             }
         }
 
+        if (ctrl && key == Key.B)
+        {
+            e.Handled = true;
+            if (!_hasSelection && !_hoverRect.IsEmpty)
+            {
+                _selection = _hoverRect;
+                _hasSelection = true;
+                SyncAnnotationBaseImage();
+            }
+            if (_hasSelection) CompleteSendToBoard();
+            return;
+        }
+
         if ((ctrl && key == Key.T) || key == Key.F3)
         {
             e.Handled = true;
@@ -1310,6 +1324,24 @@ public partial class SnipOverlayWindow : Window
     private void BtnCancel_Click(object sender, RoutedEventArgs e) => CompleteCancel();
     private void BtnRecVideo_Click(object sender, RoutedEventArgs e) => CompleteRecord(RecordFormat.Mp4);
     private void BtnRecGif_Click(object sender, RoutedEventArgs e) => CompleteRecord(RecordFormat.Gif);
+    private void BtnToBoard_Click(object sender, RoutedEventArgs e) => CompleteSendToBoard();
+
+    private void CompleteSendToBoard()
+    {
+        if (!_hasSelection) return;
+        var bmp = BuildResultBitmap();
+        RecordHistory(bmp);
+        Finish(new SnipCompletedEventArgs
+        {
+            Action = SnipAction.SendToBoard,
+            Image = bmp,
+            ScreenRect = new PixelRect(
+                _snapshot.VirtualBounds.X + _selection.X,
+                _snapshot.VirtualBounds.Y + _selection.Y,
+                _selection.Width,
+                _selection.Height)
+        });
+    }
 
     private void CompleteRecord(RecordFormat format)
     {

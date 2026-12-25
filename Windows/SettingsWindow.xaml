@@ -354,7 +354,8 @@
 
             <!-- 热键 -->
             <TabItem Header="  热键  ">
-                <StackPanel Margin="6,2">
+                <ScrollViewer VerticalScrollBarVisibility="Auto">
+                    <StackPanel Margin="6,2">
                     <TextBlock Style="{StaticResource SectionLabel}" Text="全局快捷键（点击输入框后直接按下按键组合，按 Backspace 清空）" Margin="0,4,0,10"/>
 
                     <Grid Margin="0,5">
@@ -379,6 +380,11 @@
                     </Grid>
                     <Grid Margin="0,5">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource FieldLabel}" Text="打开参考画布"/>
+                        <TextBox x:Name="HkBoard" Grid.Column="1" Style="{StaticResource HotkeyBox}" PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
+                    </Grid>
+                    <Grid Margin="0,5">
+                        <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
                         <TextBlock Style="{StaticResource FieldLabel}" Text="从剪贴板贴图"/>
                         <TextBox x:Name="HkPin" Grid.Column="1" Style="{StaticResource HotkeyBox}" PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
                     </Grid>
@@ -398,7 +404,8 @@
                                FontSize="12"
                                TextWrapping="Wrap"
                                Margin="0,12,0,0"/>
-                </StackPanel>
+                    </StackPanel>
+                </ScrollViewer>
             </TabItem>
         </TabControl>
 

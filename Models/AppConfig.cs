@@ -149,9 +149,14 @@ public sealed class AppConfig
     public bool CopyFileAfterRecord { get; set; } = true;
     public string RecordFileNamePattern { get; set; } = "Record_{yyyy-MM-dd_HH-mm-ss}";
 
+    // Reference Board (PureRef-style folder projects)
+    public string ActiveBoardFolder { get; set; } = string.Empty;
+    public System.Collections.Generic.List<string> RecentBoardFolders { get; set; } = new();
+
     // Hotkeys
     public HotkeyBinding HotkeySnip { get; set; } = new(0x70);                                         // F1
     public HotkeyBinding HotkeyPin { get; set; } = new(0x72);                                          // F3
+    public HotkeyBinding HotkeyBoard { get; set; } = new(0x73);                                        // F4
     public HotkeyBinding HotkeyTogglePins { get; set; } = new(0x72, shift: true);                      // Shift + F3
     public HotkeyBinding HotkeyToggleClickThrough { get; set; } = new(0x58, ctrl: true, shift: true);  // Ctrl + Shift + X
     public HotkeyBinding HotkeyQuickSave { get; set; } = new(0x53, ctrl: true, shift: true);           // Ctrl + Shift + S

@@ -702,6 +702,11 @@ public partial class PinWindow : Window
         }
 
         menu.Items.Add(Item("复制图像", "Ctrl+C", CopyImage));
+        menu.Items.Add(Item("收入参考画布", null, () =>
+        {
+            if (_isAnnotating) ExitAnnotationMode(commit: true);
+            App.CurrentApp.SendBitmapToBoard(_currentBitmap, "Pin");
+        }));
         menu.Items.Add(Item("另存为...", "Ctrl+S", SaveImage));
         menu.Items.Add(Item("标注贴图", "Space", () => { if (_isAnnotating) ExitAnnotationMode(true); else EnterAnnotationMode(); }));
         menu.Items.Add(new Separator());

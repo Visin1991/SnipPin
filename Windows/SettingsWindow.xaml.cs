@@ -21,6 +21,7 @@ public partial class SettingsWindow : Window
     private HotkeyBinding _hkRecordVideo = new();
     private HotkeyBinding _hkRecordGif = new();
     private HotkeyBinding _hkPin = new();
+    private HotkeyBinding _hkBoard = new();
     private HotkeyBinding _hkTogglePins = new();
     private HotkeyBinding _hkClickThrough = new();
 
@@ -77,6 +78,7 @@ public partial class SettingsWindow : Window
         _hkRecordVideo = c.HotkeyRecordVideo.Clone();
         _hkRecordGif = c.HotkeyRecordGif.Clone();
         _hkPin = c.HotkeyPin.Clone();
+        _hkBoard = c.HotkeyBoard.Clone();
         _hkTogglePins = c.HotkeyTogglePins.Clone();
         _hkClickThrough = c.HotkeyToggleClickThrough.Clone();
         RefreshHotkeyText();
@@ -89,6 +91,7 @@ public partial class SettingsWindow : Window
         HkRecordVideo.Text = _hkRecordVideo.ToDisplayString();
         HkRecordGif.Text = _hkRecordGif.ToDisplayString();
         HkPin.Text = _hkPin.ToDisplayString();
+        HkBoard.Text = _hkBoard.ToDisplayString();
         HkTogglePins.Text = _hkTogglePins.ToDisplayString();
         HkClickThrough.Text = _hkClickThrough.ToDisplayString();
 
@@ -128,6 +131,7 @@ public partial class SettingsWindow : Window
         else if (tb == HkRecordVideo) _hkRecordVideo = next;
         else if (tb == HkRecordGif) _hkRecordGif = next;
         else if (tb == HkPin) _hkPin = next;
+        else if (tb == HkBoard) _hkBoard = next;
         else if (tb == HkTogglePins) _hkTogglePins = next;
         else if (tb == HkClickThrough) _hkClickThrough = next;
 
@@ -200,11 +204,15 @@ public partial class SettingsWindow : Window
             RecordCountdownSeconds = int.TryParse(GetSelectedTag(CmbRecordCountdown), out var rcd) ? rcd : 0,
             RecordFileNamePattern = string.IsNullOrWhiteSpace(TxtRecordPattern.Text) ? AppConfig.Default.RecordFileNamePattern : TxtRecordPattern.Text.Trim(),
 
+            ActiveBoardFolder = _configService.Config.ActiveBoardFolder,
+            RecentBoardFolders = new List<string>(_configService.Config.RecentBoardFolders),
+
             HotkeySnip = _hkSnip.Clone(),
             HotkeyQuickSave = _hkQuickSave.Clone(),
             HotkeyRecordVideo = _hkRecordVideo.Clone(),
             HotkeyRecordGif = _hkRecordGif.Clone(),
             HotkeyPin = _hkPin.Clone(),
+            HotkeyBoard = _hkBoard.Clone(),
             HotkeyTogglePins = _hkTogglePins.Clone(),
             HotkeyToggleClickThrough = _hkClickThrough.Clone()
         };
