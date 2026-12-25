@@ -18,6 +18,7 @@ public sealed class BoardCanvasSurface : FrameworkElement
     private HashSet<string> _selectedIds = new();
     private Rect _marqueeWorld = Rect.Empty;
     private bool _showMarquee;
+    private readonly Dictionary<string, Rect> _captionScreenRects = new();
     private string? _hoveredId;
 
     public BoardDocument Document => _doc;
@@ -80,6 +81,22 @@ public sealed class BoardCanvasSurface : FrameworkElement
         }
         return null;
     }
+
+    public BoardItem? HitTestItemOrCaption(Point screenPt)
+    {
+        for (int i = _doc.Items.Count - 1; i >= 0; i--)
+        {
+            var it = _doc.Items[i];
+            if (_captionScreenRects.TryGetValue(it.Id, out var capRect) && capRect.Contains(screenPt))
+                return it;
+            if (it.HitTest(ScreenToWorld(screenPt)))
+                return it;
+        }
+        return null;
+    }
+
+    public bool IsOnCaption(BoardItem item, Point screenPt) =>
+        _captionScreenRects.TryGetValue(item.Id, out var capRect) && capRect.Contains(screenPt);
 
     /// <summary>
     /// Hit-tests the 4 corner resize handles of a single selected unlocked item (in screen-pixel tolerance).
@@ -173,6 +190,8 @@ public sealed class BoardCanvasSurface : FrameworkElement
         var worldVp = GetWorldViewport(viewW, viewH);
         double cullPad = 48.0 / zoom;
         worldVp.Inflate(cullPad, cullPad);
+        _captionScreenRects.Clear();
+        bool lightCanvas = ColorHelper.IsLightColor(bgColor);
 
         // Draw items ordered by ZIndex
         foreach (var item in _doc.Items.OrderBy(i => i.ZIndex))
@@ -180,11 +199,13 @@ public sealed class BoardCanvasSurface : FrameworkElement
             var bounds = item.GetWorldBounds();
             var cullRect = bounds;
             double diagPad = Math.Abs(item.Rotation % 360) > 0.1 ? Math.Max(bounds.Width, bounds.Height) * 0.45 : 0;
-            cullRect.Inflate(diagPad, diagPad);
+            cullRect.Inflate(diagPad, diagPad + (string.IsNullOrWhiteSpace(item.Caption) ? 0 : 80 / zoom));
             if (!worldVp.IntersectsWith(cullRect))
                 continue;
 
             DrawItem(dc, item, zoom);
+            if (item.Type != BoardItemType.Note && !string.IsNullOrWhiteSpace(item.Caption))
+                DrawCaptionPill(dc, item, lightCanvas, _selectedIds.Contains(item.Id));
         }
 
         // Draw selection outlines & handles in screen space (always crisp 1.5px regardless of zoom!)
@@ -467,5 +488,56 @@ public sealed class BoardCanvasSurface : FrameworkElement
             MaxTextWidth = Math.Max(20, rect.Width - 16)
         };
         dc.DrawText(ft, new Point(rect.X + 8, rect.Y + Math.Max(4, (rect.Height - ft.Height) * 0.5)));
+    }
+
+    private void DrawCaptionPill(DrawingContext dc, BoardItem item, bool lightCanvas, bool selected)
+    {
+        var corners = GetScreenCorners(item);
+        double minX = corners[0].X, maxX = corners[0].X, minY = corners[0].Y;
+        for (int i = 1; i < 4; i++)
+        {
+            if (corners[i].X < minX) minX = corners[i].X;
+            if (corners[i].X > maxX) maxX = corners[i].X;
+            if (corners[i].Y < minY) minY = corners[i].Y;
+        }
+        double screenW = maxX - minX;
+        if (screenW < 42) return;
+
+        double maxTextW = Math.Clamp(Math.Max(screenW - 14, 110), 80, 380);
+        var fg = lightCanvas ? Color.FromRgb(28, 33, 46) : Color.FromRgb(237, 242, 250);
+        var ft = new FormattedText(
+            item.Caption.Trim(),
+            CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface("Microsoft YaHei UI"),
+            12,
+            new SolidColorBrush(fg),
+            1.0)
+        {
+            MaxTextWidth = maxTextW,
+            MaxTextHeight = 48,
+            TextAlignment = TextAlignment.Center,
+            Trimming = TextTrimming.CharacterEllipsis
+        };
+
+        double pillW = ft.Width + 18;
+        double pillH = ft.Height + 8;
+        double centerX = (minX + maxX) * 0.5;
+        double pillX = centerX - pillW * 0.5;
+        double pillY = minY - pillH - 6;
+        var pillRect = new Rect(pillX, pillY, pillW, pillH);
+
+        var bgColor = lightCanvas ? Color.FromArgb(232, 255, 255, 255) : Color.FromArgb(220, 22, 25, 32);
+        var borderColor = selected
+            ? Color.FromArgb(215, 42, 148, 255)
+            : (lightCanvas ? Color.FromArgb(50, 0, 0, 0) : Color.FromArgb(64, 255, 255, 255));
+        var bgBrush = new SolidColorBrush(bgColor);
+        var borderPen = new Pen(new SolidColorBrush(borderColor), selected ? 1.3 : 1.0);
+        bgBrush.Freeze(); borderPen.Freeze();
+
+        dc.DrawRoundedRectangle(bgBrush, borderPen, pillRect, 4, 4);
+        // FormattedText with TextAlignment.Center centers lines within [originX, originX + MaxTextWidth]
+        dc.DrawText(ft, new Point(centerX - maxTextW * 0.5, pillY + 4));
+        _captionScreenRects[item.Id] = pillRect;
     }
 }

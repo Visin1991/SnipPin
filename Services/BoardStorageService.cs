@@ -353,12 +353,13 @@ public static class BoardStorageService
         }
         double targetRowW = Math.Max(maxW + gap, Math.Sqrt(totalArea * 1.55));
 
-        // Sort tallest-first for compact shelves
-        var ordered = items.OrderByDescending(i => i.Height).ToList();
+        // Sort tallest-first for compact shelves, reserving extra vertical space for items with captions
+        var ordered = items.OrderByDescending(i => i.Height + CaptionPad(i)).ToList();
         double curX = 0, curY = 0, rowH = 0;
 
         foreach (var it in ordered)
         {
+            double cap = CaptionPad(it);
             if (curX > 0 && curX + it.Width > targetRowW)
             {
                 curX = 0;
@@ -368,11 +369,14 @@ public static class BoardStorageService
             if (!it.Locked)
             {
                 it.X = curX;
-                it.Y = curY;
+                it.Y = curY + cap;
             }
             curX += it.Width + gap;
-            if (it.Height > rowH) rowH = it.Height;
+            if (it.Height + cap > rowH) rowH = it.Height + cap;
         }
+
+        static double CaptionPad(BoardItem item) =>
+            item.Type != BoardItemType.Note && !string.IsNullOrWhiteSpace(item.Caption) ? 28.0 : 0.0;
     }
 
     public static void AlignItems(IList<BoardItem> items, string mode)

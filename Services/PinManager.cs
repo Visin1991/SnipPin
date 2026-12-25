@@ -35,10 +35,10 @@ public sealed class PinManager
         return pin;
     }
 
-    public PinWindow PinImageAtCursor(BitmapSource image, string title = "剪贴板贴图")
+    public PinWindow PinImageAtCursor(BitmapSource image, string title = "剪贴板贴图", string? textContent = null, int offsetX = 0, int offsetY = 0)
     {
         Win32.GetCursorPos(out var pt);
-        var pin = new PinWindow(image, _configService.Config, OnPinClosed, centerAtPhysical: (pt.X, pt.Y), title: title);
+        var pin = new PinWindow(image, _configService.Config, OnPinClosed, centerAtPhysical: (pt.X + offsetX, pt.Y + offsetY), title: title, textContent: textContent);
         _pins.Add(pin);
         _groupHidden = false;
         pin.Show();
@@ -92,16 +92,17 @@ public sealed class PinManager
                 {
                     if (ColorHelper.TryParseColor(text, out var col))
                     {
+                        string hex = ColorHelper.Format(col, ColorFormatMode.Hex);
                         var card = ImageProcessor.RenderColorCard(col);
-                        PinImageAtCursor(card, ColorHelper.Format(col, ColorFormatMode.Hex));
-                        feedbackMessage = $"已贴出色卡：{ColorHelper.Format(col, ColorFormatMode.Hex)}";
+                        PinImageAtCursor(card, hex, textContent: hex);
+                        feedbackMessage = $"已贴出色卡：{hex}";
                         return true;
                     }
 
                     var cfg = _configService.Config;
                     var textCard = ImageProcessor.RenderTextCard(
                         text, cfg.PinTextCardFontFamily, cfg.PinTextCardFontSize, cfg.PinDarkTextCard);
-                    PinImageAtCursor(textCard, "文本贴图");
+                    PinImageAtCursor(textCard, "文本贴图", textContent: text);
                     feedbackMessage = "已贴出文本便签";
                     return true;
                 }

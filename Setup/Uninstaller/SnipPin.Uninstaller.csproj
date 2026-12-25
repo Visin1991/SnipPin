@@ -11,7 +11,7 @@
     <RootNamespace>SnipPin.Uninstaller</RootNamespace>
     <ApplicationIcon>Assets\icon.ico</ApplicationIcon>
     <Product>SnipPin Uninstaller</Product>
-    <Version>1.2.1</Version>
+    <Version>1.3.0</Version>
     <NoWarn>CA1416</NoWarn>
   </PropertyGroup>
 

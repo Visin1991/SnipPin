@@ -49,7 +49,8 @@ public sealed class BoardItem
     public bool Locked { get; set; }
     public bool Grayscale { get; set; }
 
-    // Note / Color fields
+    // Note / Color / Caption fields
+    public string Caption { get; set; } = string.Empty; // Optional upright text label bound above the card
     public string Text { get; set; } = string.Empty;
     public string ColorHex { get; set; } = "#FFFDF0";
     public double FontSize { get; set; } = 16.0;
@@ -108,6 +109,7 @@ public sealed class BoardItem
         ZIndex = ZIndex,
         Locked = Locked,
         Grayscale = Grayscale,
+        Caption = Caption,
         Text = Text,
         ColorHex = ColorHex,
         FontSize = FontSize,

@@ -56,6 +56,7 @@ public partial class BoardWindow : Window
     private Point _resizeStartWorld;
     private bool _draggingVideoSlider;
     private BoardItem? _editingNote;
+    private bool _editingCaption;
     private bool _isClickThrough;
     private IntPtr _hwnd;
     private bool _dirty;
@@ -478,10 +479,15 @@ public partial class BoardWindow : Window
 
         if (e.ChangedButton == MouseButton.Left)
         {
-            // Double-click note to edit
+            // Double-click note/caption to edit, or media to toggle play/pause
             if (e.ClickCount == 2)
             {
-                var dblItem = Surface.HitTestItem(worldPt);
+                var dblItem = Surface.HitTestItemOrCaption(screenPt);
+                if (dblItem != null && dblItem.Type != BoardItemType.Note && Surface.IsOnCaption(dblItem, screenPt))
+                {
+                    OpenCaptionEditor(dblItem);
+                    return;
+                }
                 if (dblItem?.Type == BoardItemType.Note)
                 {
                     OpenNoteEditor(dblItem);
@@ -516,7 +522,7 @@ public partial class BoardWindow : Window
                 }
             }
 
-            var hit = Surface.HitTestItem(worldPt);
+            var hit = Surface.HitTestItemOrCaption(screenPt);
             bool multiKey = (Keyboard.Modifiers & (ModifierKeys.Shift | ModifierKeys.Control)) != 0;
 
             if (hit != null)
@@ -619,7 +625,7 @@ public partial class BoardWindow : Window
             return;
         }
 
-        var hovered = Surface.HitTestItem(worldPt);
+        var hovered = Surface.HitTestItemOrCaption(screenPt);
         Surface.SetHovered(hovered?.Id);
     }
 
@@ -714,11 +720,14 @@ public partial class BoardWindow : Window
         if (ctrl && key == Key.I) { e.Handled = true; ImportFiles_Click(this, new RoutedEventArgs()); return; }
         if (key == Key.F5) { e.Handled = true; SyncFolderChanges(); return; }
         if (ctrl && key == Key.V) { e.Handled = true; PasteFromClipboard(); return; }
+        if (ctrl && key == Key.C) { e.Handled = true; CopySelectedToClipboard(); return; }
         if (ctrl && key == Key.S) { e.Handled = true; SaveNow(); ShowToast("已保存工程"); return; }
         if (ctrl && key == Key.Z) { e.Handled = true; Undo(); return; }
         if (ctrl && key == Key.Y) { e.Handled = true; Redo(); return; }
         if (ctrl && key == Key.A) { e.Handled = true; Surface.SetSelection(new HashSet<string>(_doc.Items.Select(i => i.Id))); return; }
 
+        if (key == Key.F2) { e.Handled = true; EditCaptionSelected(); return; }
+        if (key == Key.T && !ctrl) { e.Handled = true; PinSelectedToDesktop(); return; }
         if (key is Key.F or Key.Home) { e.Handled = true; FitSelectedOrAll(); return; }
         if (key == Key.G) { e.Handled = true; ToggleGrayscaleSelected(); return; }
         if (key == Key.L) { e.Handled = true; ToggleLockSelected(); return; }
@@ -744,7 +753,7 @@ public partial class BoardWindow : Window
     private void OpenContextMenu(Point screenPt)
     {
         var worldPt = Surface.ScreenToWorld(screenPt);
-        var hit = Surface.HitTestItem(worldPt);
+        var hit = Surface.HitTestItemOrCaption(screenPt);
         var menu = new ContextMenu();
 
         MenuItem Item(string header, Action action, string? gesture = null)
@@ -785,7 +794,32 @@ public partial class BoardWindow : Window
             if (hit.Type == BoardItemType.Note)
             {
                 menu.Items.Add(Item("编辑便签内容", () => OpenNoteEditor(hit)));
+                menu.Items.Add(Item("复制便签文字", () => CopyNoteText(hit), "Ctrl+C"));
+                menu.Items.Add(Item("贴到桌面", () => PinItemToDesktop(hit, 0), "T"));
                 menu.Items.Add(Item(hit.DarkTheme ? "切换亮色便签" : "切换深色便签", () => { hit.DarkTheme = !hit.DarkTheme; MarkDirty(); Surface.InvalidateVisual(); }));
+                menu.Items.Add(new Separator());
+            }
+            else
+            {
+                if (hit.Type == BoardItemType.Color)
+                    menu.Items.Add(Item("复制色值", () => CopyItemToClipboard(hit), "Ctrl+C"));
+                menu.Items.Add(Item(string.IsNullOrWhiteSpace(hit.Caption) ? "添加文字描述..." : "编辑文字描述...", () => OpenCaptionEditor(hit), "F2"));
+                if (!string.IsNullOrWhiteSpace(hit.Caption))
+                {
+                    menu.Items.Add(Item("复制文字描述", () =>
+                    {
+                        ScreenCaptureService.CopyTextToClipboard(hit.Caption);
+                        ShowToast("已复制文字描述");
+                    }));
+                    menu.Items.Add(Item("清除文字描述", () =>
+                    {
+                        PushUndo();
+                        hit.Caption = string.Empty;
+                        MarkDirty();
+                        Surface.InvalidateVisual();
+                    }));
+                }
+                menu.Items.Add(Item(Surface.SelectedIds.Count > 1 ? $"贴到桌面 ({Surface.SelectedIds.Count} 项)" : "贴到桌面", PinSelectedToDesktop, "T"));
                 menu.Items.Add(new Separator());
             }
 
@@ -831,7 +865,7 @@ public partial class BoardWindow : Window
                     if (File.Exists(full))
                         Process.Start("explorer.exe", $"/select,\"{full}\"");
                 }));
-                menu.Items.Add(Item("复制图像/文件到剪贴板", () => CopyItemToClipboard(hit)));
+                menu.Items.Add(Item("复制图像/文件到剪贴板", () => CopyItemToClipboard(hit), hit.Type == BoardItemType.Image ? "Ctrl+C" : null));
             }
             menu.Items.Add(Item("从画布移除", () => RemoveSelected(deleteFiles: false), "Delete"));
             if (!string.IsNullOrEmpty(hit.File) && !hit.Missing)
@@ -995,8 +1029,71 @@ public partial class BoardWindow : Window
         }
     }
 
+    private void CopyNoteText(BoardItem item)
+    {
+        if (string.IsNullOrEmpty(item.Text))
+        {
+            ShowToast("便签内容为空");
+            return;
+        }
+        ScreenCaptureService.CopyTextToClipboard(item.Text);
+        ShowToast("已复制便签文字");
+    }
+
+    private void CopySelectedToClipboard()
+    {
+        var selected = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)).OrderBy(i => i.Y).ThenBy(i => i.X).ToList();
+        if (selected.Count == 0) return;
+
+        if (selected.Count == 1)
+        {
+            var item = selected[0];
+            if (item.Type == BoardItemType.Note) { CopyNoteText(item); return; }
+            if (item.Type == BoardItemType.Color)
+            {
+                ScreenCaptureService.CopyTextToClipboard(item.ColorHex);
+                ShowToast($"已复制色值：{item.ColorHex}");
+                return;
+            }
+            CopyItemToClipboard(item);
+            return;
+        }
+
+        // Multi-select: copy combined text when all selected items are text/color, else copy file list
+        if (selected.All(i => i.Type is BoardItemType.Note or BoardItemType.Color))
+        {
+            var combined = string.Join(Environment.NewLine + Environment.NewLine,
+                selected.Select(i => i.Type == BoardItemType.Note ? i.Text : i.ColorHex).Where(s => !string.IsNullOrWhiteSpace(s)));
+            if (!string.IsNullOrEmpty(combined))
+            {
+                ScreenCaptureService.CopyTextToClipboard(combined);
+                ShowToast($"已复制 {selected.Count} 项文字到剪贴板");
+            }
+            return;
+        }
+
+        var files = new StringCollection();
+        foreach (var it in selected.Where(i => !string.IsNullOrEmpty(i.File)))
+        {
+            string full = BoardStorageService.ResolveItemPath(_projectDir, it);
+            if (File.Exists(full)) files.Add(full);
+        }
+        if (files.Count > 0)
+        {
+            Clipboard.SetFileDropList(files);
+            ShowToast($"已复制 {files.Count} 个文件到剪贴板");
+        }
+    }
+
     private void CopyItemToClipboard(BoardItem item)
     {
+        if (item.Type == BoardItemType.Note) { CopyNoteText(item); return; }
+        if (item.Type == BoardItemType.Color)
+        {
+            ScreenCaptureService.CopyTextToClipboard(item.ColorHex);
+            ShowToast($"已复制色值：{item.ColorHex}");
+            return;
+        }
         string full = BoardStorageService.ResolveItemPath(_projectDir, item);
         if (!File.Exists(full)) return;
         if (item.Type == BoardItemType.Image)
@@ -1014,6 +1111,95 @@ public partial class BoardWindow : Window
         {
             Clipboard.SetFileDropList(new StringCollection { full });
             ShowToast("已复制文件到剪贴板");
+        }
+    }
+
+    private void EditCaptionSelected()
+    {
+        if (Surface.SelectedIds.Count != 1) return;
+        var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id));
+        if (sel == null) return;
+        if (sel.Type == BoardItemType.Note) OpenNoteEditor(sel);
+        else OpenCaptionEditor(sel);
+    }
+
+    private void PinSelectedToDesktop()
+    {
+        var targets = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)).OrderBy(i => i.ZIndex).ToList();
+        if (targets.Count == 0) return;
+
+        int pinned = 0;
+        for (int i = 0; i < targets.Count; i++)
+        {
+            if (PinItemToDesktop(targets[i], i))
+                pinned++;
+        }
+        if (pinned > 0)
+            ShowToast(pinned == 1 ? "已贴到桌面（右键贴图可复制/关闭）" : $"已贴出 {pinned} 项到桌面");
+    }
+
+    private bool PinItemToDesktop(BoardItem item, int cascadeIndex)
+    {
+        int offset = cascadeIndex * 28;
+        try
+        {
+            var cfg = _configService.Config;
+            if (item.Type == BoardItemType.Note)
+            {
+                if (string.IsNullOrWhiteSpace(item.Text)) return false;
+                var card = ImageProcessor.RenderTextCard(
+                    item.Text, cfg.PinTextCardFontFamily, Math.Clamp(item.FontSize, 12, 36), item.DarkTheme);
+                App.CurrentApp.PinManager.PinImageAtCursor(card, "便签贴图", textContent: item.Text, offsetX: offset, offsetY: offset);
+                return true;
+            }
+            if (item.Type == BoardItemType.Color)
+            {
+                var c = ColorHelper.ParseHexOrDefault(item.ColorHex, Color.FromRgb(32, 160, 255));
+                var card = ImageProcessor.RenderColorCard(c);
+                App.CurrentApp.PinManager.PinImageAtCursor(card, item.ColorHex, textContent: item.ColorHex, offsetX: offset, offsetY: offset);
+                return true;
+            }
+
+            if (item.Missing) return false;
+
+            BitmapSource? bmp = null;
+            string title = !string.IsNullOrWhiteSpace(item.Caption)
+                ? item.Caption
+                : Path.GetFileName(item.File);
+
+            if (item.Type == BoardItemType.Image)
+            {
+                string full = BoardStorageService.ResolveItemPath(_projectDir, item);
+                if (!File.Exists(full)) return false;
+                var bi = new BitmapImage();
+                bi.BeginInit();
+                bi.CacheOption = BitmapCacheOption.OnLoad;
+                bi.UriSource = new Uri(full);
+                bi.EndInit();
+                bi.Freeze();
+                bmp = bi;
+            }
+            else
+            {
+                bmp = _media?.GetActiveFrame(item.Id)
+                      ?? _thumbs?.GetBestImage(item, Math.Max(item.NaturalWidth, item.NaturalHeight), out _);
+            }
+
+            if (bmp == null) return false;
+
+            if (item.Grayscale && _thumbs != null)
+                bmp = _thumbs.GetGrayscale(bmp);
+            bmp = ImageProcessor.RotateFlip(bmp, (int)Math.Round(item.Rotation), item.FlipX, item.FlipY);
+            if (!bmp.IsFrozen) bmp.Freeze();
+
+            string? textPayload = string.IsNullOrWhiteSpace(item.Caption) ? null : item.Caption;
+            App.CurrentApp.PinManager.PinImageAtCursor(bmp, title, textContent: textPayload, offsetX: offset, offsetY: offset);
+            return true;
+        }
+        catch (Exception ex)
+        {
+            ShowToast($"贴到桌面失败：{ex.Message}");
+            return false;
         }
     }
 
@@ -1108,7 +1294,20 @@ public partial class BoardWindow : Window
     private void OpenNoteEditor(BoardItem item)
     {
         _editingNote = item;
+        _editingCaption = false;
+        TxtEditorTitle.Text = "编辑文字便签（Ctrl+Enter 完成）";
         TxtNoteInput.Text = item.Text;
+        NoteEditorOverlay.Visibility = Visibility.Visible;
+        TxtNoteInput.Focus();
+        TxtNoteInput.SelectAll();
+    }
+
+    private void OpenCaptionEditor(BoardItem item)
+    {
+        _editingNote = item;
+        _editingCaption = true;
+        TxtEditorTitle.Text = "编辑图片描述（Ctrl+Enter 完成，清空即移除）";
+        TxtNoteInput.Text = item.Caption;
         NoteEditorOverlay.Visibility = Visibility.Visible;
         TxtNoteInput.Focus();
         TxtNoteInput.SelectAll();
@@ -1118,11 +1317,16 @@ public partial class BoardWindow : Window
     {
         if (_editingNote != null)
         {
-            _editingNote.Text = TxtNoteInput.Text;
+            PushUndo();
+            if (_editingCaption)
+                _editingNote.Caption = TxtNoteInput.Text.Trim();
+            else
+                _editingNote.Text = TxtNoteInput.Text;
             MarkDirty();
             Surface.InvalidateVisual();
         }
         _editingNote = null;
+        _editingCaption = false;
         NoteEditorOverlay.Visibility = Visibility.Collapsed;
         Surface.Focus();
     }
@@ -1130,6 +1334,7 @@ public partial class BoardWindow : Window
     private void NoteCancel_Click(object sender, RoutedEventArgs e)
     {
         _editingNote = null;
+        _editingCaption = false;
         NoteEditorOverlay.Visibility = Visibility.Collapsed;
         Surface.Focus();
     }
@@ -1309,8 +1514,13 @@ public partial class BoardWindow : Window
         if (!ReferenceEquals(e.OriginalSource, MiEdit)) return;
         int selCount = Surface.SelectedIds.Count;
         bool hasSel = selCount > 0;
+        var single = selCount == 1 ? _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id)) : null;
         MiUndo.IsEnabled = _undoStack.Count > 0;
         MiRedo.IsEnabled = _redoStack.Count > 0;
+        MiCopy.IsEnabled = hasSel;
+        MiEditCaption.IsEnabled = single != null;
+        MiCopyCaption.IsEnabled = single != null && !string.IsNullOrWhiteSpace(single.Caption);
+        MiPinToDesktop.IsEnabled = hasSel;
         MiAlign.IsEnabled = selCount >= 2;
         MiGray.IsEnabled = hasSel;
         MiFlipH.IsEnabled = hasSel;
@@ -1346,6 +1556,18 @@ public partial class BoardWindow : Window
     private void MenuRefresh_Click(object sender, RoutedEventArgs e) => SyncFolderChanges();
     private void MenuUndo_Click(object sender, RoutedEventArgs e) => Undo();
     private void MenuRedo_Click(object sender, RoutedEventArgs e) => Redo();
+    private void MenuCopy_Click(object sender, RoutedEventArgs e) => CopySelectedToClipboard();
+    private void MenuEditCaption_Click(object sender, RoutedEventArgs e) => EditCaptionSelected();
+    private void MenuCopyCaption_Click(object sender, RoutedEventArgs e)
+    {
+        var single = Surface.SelectedIds.Count == 1 ? _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id)) : null;
+        if (single != null && !string.IsNullOrWhiteSpace(single.Caption))
+        {
+            ScreenCaptureService.CopyTextToClipboard(single.Caption);
+            ShowToast("已复制文字描述");
+        }
+    }
+    private void MenuPinToDesktop_Click(object sender, RoutedEventArgs e) => PinSelectedToDesktop();
     private void MenuSelectAll_Click(object sender, RoutedEventArgs e) =>
         Surface.SetSelection(new HashSet<string>(_doc.Items.Select(i => i.Id)));
     private void MenuAlign_Click(object sender, RoutedEventArgs e)

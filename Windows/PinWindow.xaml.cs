@@ -52,10 +52,12 @@ public partial class PinWindow : Window
     // Physical anchor size/position when first created
     private readonly PixelRect? _exactPhysicalRect;
     private readonly (int X, int Y)? _centerAtPhysical;
+    private readonly string? _textContent;
 
     public bool IsClickThrough => _isClickThrough;
     public bool IsHiddenByGroup => _isHiddenByGroup;
     public string PinTitle { get; }
+    public string? TextContent => _textContent;
 
     public PinWindow(
         BitmapSource image,
@@ -63,7 +65,8 @@ public partial class PinWindow : Window
         Action<PinWindow> onClosed,
         PixelRect? exactPhysicalRect = null,
         (int X, int Y)? centerAtPhysical = null,
-        string title = "贴图")
+        string title = "贴图",
+        string? textContent = null)
     {
         InitializeComponent();
 
@@ -73,6 +76,7 @@ public partial class PinWindow : Window
         _currentBitmap = image;
         _exactPhysicalRect = exactPhysicalRect;
         _centerAtPhysical = centerAtPhysical;
+        _textContent = textContent;
         PinTitle = title;
 
         _pinOpacity = Math.Clamp(config.DefaultPinOpacity, 0.2, 1.0);
@@ -367,6 +371,7 @@ public partial class PinWindow : Window
         if (_isEditingText) return;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         bool alt = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
 
         if (key == Key.Escape)
@@ -389,6 +394,13 @@ public partial class PinWindow : Window
         {
             e.Handled = true;
             AnnotationLayer.Undo();
+            return;
+        }
+
+        if (key == Key.C && ctrl && shift && !string.IsNullOrEmpty(_textContent))
+        {
+            e.Handled = true;
+            CopyText();
             return;
         }
 
@@ -570,6 +582,13 @@ public partial class PinWindow : Window
 
     private void PinTextEditor_LostFocus(object sender, RoutedEventArgs e) => CommitPinText();
 
+    public void CopyText()
+    {
+        if (string.IsNullOrEmpty(_textContent)) return;
+        ScreenCaptureService.CopyTextToClipboard(_textContent);
+        ShowHud("已复制文字");
+    }
+
     public void CopyImage()
     {
         if (_isAnnotating) ExitAnnotationMode(commit: true);
@@ -701,6 +720,8 @@ public partial class PinWindow : Window
             return mi;
         }
 
+        if (!string.IsNullOrEmpty(_textContent))
+            menu.Items.Add(Item("复制文字", "Ctrl+Shift+C", CopyText));
         menu.Items.Add(Item("复制图像", "Ctrl+C", CopyImage));
         menu.Items.Add(Item("收入参考画布", null, () =>
         {
