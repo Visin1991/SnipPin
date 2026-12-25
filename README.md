@@ -1,6 +1,6 @@
 <div align="center">
 
-<img src="./docs/media/icon.png" width="88" height="88" alt="SnipPin Logo" />
+<img src="https://cdn.jsdelivr.net/gh/Visin1991/SnipPin@ee365fa/docs/media/icon.png" width="88" height="88" alt="SnipPin Logo" />
 
 # SnipPin
 
@@ -79,7 +79,7 @@
 
 ## 📸 1. 智能截图与标注（`F1`）
 
-![SnipPin 智能截图与标注预览](./docs/media/feature-snip.png)
+![SnipPin 智能截图与标注预览](https://cdn.jsdelivr.net/gh/Visin1991/SnipPin@ee365fa/docs/media/feature-snip.png)
 
 - **瞬时窗口与控件识别**：`DwmGetWindowAttribute` + `EnumWindows` / `EnumChildWindows` 自动高亮光标下窗口与子控件，滚轮 / `Tab` 自由切换层级。
 - **像素级放大镜与取色**：支持 `HEX` / `RGB` / `HSL`（按 `Shift` 切换），按 `C` 复制当前像素色值。
@@ -91,7 +91,7 @@
 
 ## 🎬 2. MP4 屏幕录制（`Ctrl + Shift + R`）
 
-![SnipPin MP4 屏幕录制流程预览](./docs/media/feature-mp4.png)
+![SnipPin MP4 屏幕录制流程预览](https://cdn.jsdelivr.net/gh/Visin1991/SnipPin@ee365fa/docs/media/feature-mp4.png)
 
 - **Windows 原生硬/软编码**：基于 Media Foundation (`IMFSinkWriter`) 输出 H.264 MP4，支持 **`15 / 24 / 30 / 60 FPS`** 与 **`2 ~ 12 Mbps`** 码率，无需安装 ffmpeg。
 - **录前参数条 + 记忆上次设置**：框选后先弹出可拖动参数条，随时切换 `MP4` / `GIF`、码率、帧率、倒计时（`无 / 3 秒 / 5 秒`，默认 `3 秒`）及鼠标指针开关。
@@ -102,7 +102,7 @@
 
 ## 🎞️ 3. 精简 GIF 动图录制（`Ctrl + Shift + G`）
 
-![SnipPin GIF 动图录制与压缩对比](./docs/media/feature-gif.png)
+![SnipPin GIF 动图录制与压缩对比](https://cdn.jsdelivr.net/gh/Visin1991/SnipPin@ee365fa/docs/media/feature-gif.png)
 
 - **纯 C# GIF89a 编码器**：内置容差去重、全局调色板（GCT）复用、最小 2 次幂调色板、动态 LZW 位宽、透明增量帧裁剪及 Median-Cut 量化，无需任何外部命令行工具。
 - **默认均衡、体积友好**：默认 **`128 色 · 10 FPS · 最大宽度 800 px`**，实测 36 帧 `1280×720` 界面录制由 **`3.18 MB (3,959 ms)`** 降至 **`55.5 KB (700 ms)`**（**体积缩小 57×，编码提速 5.7×**）。
@@ -112,7 +112,7 @@
 
 ## 📌 4. 桌面悬浮贴图（`F3`）
 
-![SnipPin 桌面悬浮贴图预览](./docs/media/feature-pin.png)
+![SnipPin 桌面悬浮贴图预览](https://cdn.jsdelivr.net/gh/Visin1991/SnipPin@ee365fa/docs/media/feature-pin.png)
 
 - **多种剪贴板内容即贴即用**：
   - 截图选区按 `F3` / `Ctrl+T` 在原位置精确像素浮起；
@@ -126,7 +126,7 @@
 
 ## 🗂️ 5. 多媒体参考画布（`F4`）
 
-![SnipPin 多媒体参考画布深色界面](./docs/media/board-dark.png)
+![SnipPin 多媒体参考画布深色界面](https://cdn.jsdelivr.net/gh/Visin1991/SnipPin@ee365fa/docs/media/board-dark.png)
 
 - **文件夹即工程**：每个参考画布就是一个普通文件夹，布局、分组、便签与描述以相对路径原子写入 `snippin.board.json`，缩略图与视频封面缓存于 `.snippin/thumbs/`，对网盘同步与团队共享非常友好。
 - **一体化 `32px` 深色标题栏**：将图标、折叠式传统菜单（**文件 / 编辑 / 视图 / 窗口**）、工程名、状态与窗口按钮整合为单行标题栏，最大化贴合工作区不遮挡任务栏。
@@ -145,13 +145,13 @@
 
 <br />
 
-![SnipPin 分组框整体拖拽与灰度对比演示](./docs/media/board-demo.gif)
+![SnipPin 分组框整体拖拽与灰度对比演示](https://cdn.jsdelivr.net/gh/Visin1991/SnipPin@ee365fa/docs/media/board-demo.gif)
 
 <sub>演示：拖住分组框标题整体移动内部素材、动态切换灰度对比（本 GIF 由 SnipPin 内置 <code>AnimatedGifEncoder</code> 生成）</sub>
 
 <br />
 
-![SnipPin 多媒体参考画布浅色主题](./docs/media/board-light.png)
+![SnipPin 多媒体参考画布浅色主题](https://cdn.jsdelivr.net/gh/Visin1991/SnipPin@ee365fa/docs/media/board-light.png)
 
 <sub>浅色画布主题（描述胶囊与分组标题自适应配色）</sub>
 
