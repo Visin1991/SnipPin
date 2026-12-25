@@ -145,7 +145,7 @@ public sealed class AppConfig
     public int GifMaxWidth { get; set; } = 800; // 0 = original width
     public int GifQuality { get; set; } = 1; // 0=Compact(64c), 1=Balanced(128c), 2=High(256c)
     public bool RecordCursor { get; set; } = true;
-    public int RecordCountdownSeconds { get; set; } = 0; // 0 or 3
+    public int RecordCountdownSeconds { get; set; } = 3; // 0, 3, or 5
     public bool CopyFileAfterRecord { get; set; } = true;
     public string RecordFileNamePattern { get; set; } = "Record_{yyyy-MM-dd_HH-mm-ss}";
 

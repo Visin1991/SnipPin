@@ -1,0 +1,93 @@
+<Window x:Class="SnipPin.Windows.PreRecordBarWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="录制前设置"
+        SizeToContent="WidthAndHeight"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Topmost="True"
+        UseLayoutRounding="True"
+        SnapsToDevicePixels="True">
+
+    <Window.Resources>
+        <Style x:Key="DarkCombo" TargetType="ComboBox">
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Margin" Value="0,0,6,0"/>
+            <Setter Property="FontSize" Value="11.5"/>
+            <Setter Property="VerticalContentAlignment" Value="Center"/>
+            <Setter Property="Foreground" Value="#1B2230"/>
+            <Setter Property="Background" Value="#EDF1F7"/>
+        </Style>
+        <Style x:Key="PillBtn" TargetType="Button">
+            <Setter Property="Height" Value="28"/>
+            <Setter Property="Padding" Value="10,0"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="6" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Opacity" Value="0.88"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+    </Window.Resources>
+
+    <Border Background="#F4181B22"
+            BorderBrush="#4AFFFFFF"
+            BorderThickness="1"
+            CornerRadius="10"
+            Margin="5"
+            Padding="10,7"
+            MouseLeftButtonDown="Bar_MouseLeftButtonDown">
+        <Border.Effect>
+            <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.48" Color="Black"/>
+        </Border.Effect>
+
+        <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+            <!-- Format Switch Button -->
+            <Button x:Name="BtnFormat" Height="26" Padding="8,0" Margin="0,0,8,0"
+                    Background="#2A8CFF" Foreground="White" FontFamily="Consolas" FontWeight="Bold" FontSize="11.5"
+                    Style="{StaticResource PillBtn}" Click="ToggleFormat_Click" ToolTip="点击切换 MP4 / GIF"/>
+
+            <!-- Region size badge -->
+            <TextBlock x:Name="TxtSize" Text="0 × 0" Foreground="#9FAAC0" FontFamily="Consolas" FontSize="11"
+                       VerticalAlignment="Center" Margin="0,0,8,0"/>
+
+            <Rectangle Width="1" Height="18" Fill="#30FFFFFF" Margin="0,0,8,0"/>
+
+            <!-- Quality presets -->
+            <TextBlock x:Name="LblQuality" Text="画质" Foreground="#C8D2E6" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,4,0"/>
+            <ComboBox x:Name="CmbQuality" Style="{StaticResource DarkCombo}" Width="96"/>
+
+            <TextBlock Text="帧率" Foreground="#C8D2E6" FontSize="11.5" VerticalAlignment="Center" Margin="2,0,4,0"/>
+            <ComboBox x:Name="CmbFps" Style="{StaticResource DarkCombo}" Width="66"/>
+
+            <StackPanel x:Name="GifWidthPanel" Orientation="Horizontal" VerticalAlignment="Center">
+                <TextBlock Text="宽" Foreground="#C8D2E6" FontSize="11.5" VerticalAlignment="Center" Margin="2,0,4,0"/>
+                <ComboBox x:Name="CmbGifWidth" Style="{StaticResource DarkCombo}" Width="74"/>
+            </StackPanel>
+
+            <TextBlock Text="倒计时" Foreground="#C8D2E6" FontSize="11.5" VerticalAlignment="Center" Margin="2,0,4,0"/>
+            <ComboBox x:Name="CmbCountdown" Style="{StaticResource DarkCombo}" Width="56"/>
+
+            <CheckBox x:Name="ChkCursor" Content="鼠标" Foreground="#DCE4F0" FontSize="11.5" VerticalAlignment="Center" Margin="2,0,10,0"/>
+
+            <Button x:Name="BtnStart" Style="{StaticResource PillBtn}" Background="#E53935" Foreground="White" FontWeight="SemiBold"
+                    Content="● 开始录制" Padding="12,0" Margin="0,0,6,0" Click="Start_Click" ToolTip="Enter / Space"/>
+            <Button Style="{StaticResource PillBtn}" Background="#26FFFFFF" Foreground="#D4DCEB"
+                    Content="取消" Padding="10,0" Click="Cancel_Click" ToolTip="Esc"/>
+        </StackPanel>
+    </Border>
+</Window>

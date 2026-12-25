@@ -337,7 +337,8 @@
                             <TextBlock Style="{StaticResource FieldLabel}" Text="开始前倒计时"/>
                             <ComboBox x:Name="CmbRecordCountdown" Grid.Column="1" Height="28" VerticalContentAlignment="Center">
                                 <ComboBoxItem Content="无（立即开始）" Tag="0"/>
-                                <ComboBoxItem Content="3 秒" Tag="3"/>
+                                <ComboBoxItem Content="3 秒（推荐）" Tag="3"/>
+                                <ComboBoxItem Content="5 秒" Tag="5"/>
                             </ComboBox>
                         </Grid>
                         <Grid Margin="0,6">

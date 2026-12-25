@@ -791,6 +791,7 @@ public partial class BoardWindow : Window
             menu.Items.Add(bgMenu);
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("刷新目录检测新增文件", SyncFolderChanges));
+            menu.Items.Add(Item("将当前画布另存为新文件夹...", SaveAsNewFolderInteractive));
             menu.Items.Add(Item("打开工程文件夹", () => Process.Start("explorer.exe", _projectDir)));
         }
 
@@ -1224,7 +1225,40 @@ public partial class BoardWindow : Window
     }
 
     // ─── Header Buttons ───────────────────────────────────────────────────────
-    private void OpenProject_Click(object sender, RoutedEventArgs e)
+    private void ProjectMenu_Click(object sender, RoutedEventArgs e)
+    {
+        var menu = new ContextMenu();
+        MenuItem Item(string header, Action action)
+        {
+            var mi = new MenuItem { Header = header };
+            mi.Click += (_, _) => action();
+            return mi;
+        }
+
+        menu.Items.Add(Item("打开 / 新建工程文件夹...", OpenProjectInteractive));
+        menu.Items.Add(Item("将当前画布另存为新文件夹...", SaveAsNewFolderInteractive));
+        menu.Items.Add(Item("打包导出 ZIP...", () => ExportZip_Click(sender, e)));
+        menu.Items.Add(Item("刷新目录检测新增素材", SyncFolderChanges));
+        menu.Items.Add(Item("打开当前工程目录", () => { if (Directory.Exists(_projectDir)) Process.Start("explorer.exe", _projectDir); }));
+
+        var list = _configService.Config.RecentBoardFolders.Where(Directory.Exists).ToList();
+        if (list.Count > 0)
+        {
+            menu.Items.Add(new Separator());
+            var recent = new MenuItem { Header = "最近打开的工程" };
+            foreach (string dir in list)
+            {
+                string d = dir;
+                recent.Items.Add(Item($"{new DirectoryInfo(d).Name}  —  {d}", () => LoadProject(d)));
+            }
+            menu.Items.Add(recent);
+        }
+
+        menu.PlacementTarget = BtnProjectMenu;
+        menu.IsOpen = true;
+    }
+
+    private void OpenProjectInteractive()
     {
         using var dlg = new System.Windows.Forms.FolderBrowserDialog
         {
@@ -1235,26 +1269,45 @@ public partial class BoardWindow : Window
             LoadProject(dlg.SelectedPath);
     }
 
-    private void Recent_Click(object sender, RoutedEventArgs e)
+    private void SaveAsFolder_Click(object sender, RoutedEventArgs e) => SaveAsNewFolderInteractive();
+
+    private void SaveAsNewFolderInteractive()
     {
-        var menu = new ContextMenu();
-        var list = _configService.Config.RecentBoardFolders.Where(Directory.Exists).ToList();
-        if (list.Count == 0)
+        if (string.IsNullOrEmpty(_projectDir)) return;
+        string? parent = Path.GetDirectoryName(_projectDir);
+        using var dlg = new System.Windows.Forms.FolderBrowserDialog
         {
-            menu.Items.Add(new MenuItem { Header = "(暂无最近工程)", IsEnabled = false });
-        }
-        else
+            Description = "选择或新建目标文件夹（将复制当前画布全部素材与布局）",
+            SelectedPath = !string.IsNullOrEmpty(parent) && Directory.Exists(parent) ? parent : _projectDir
+        };
+        if (dlg.ShowDialog() != System.Windows.Forms.DialogResult.OK)
+            return;
+
+        string target = dlg.SelectedPath;
+        if (string.Equals(Path.GetFullPath(target).TrimEnd('\\'), Path.GetFullPath(_projectDir).TrimEnd('\\'), StringComparison.OrdinalIgnoreCase))
         {
-            foreach (string dir in list)
-            {
-                string d = dir;
-                var mi = new MenuItem { Header = $"{new DirectoryInfo(d).Name}  —  {d}" };
-                mi.Click += (_, _) => LoadProject(d);
-                menu.Items.Add(mi);
-            }
+            MessageBox.Show(this, "请选择一个新的目标文件夹，不能与当前工程目录相同。", "另存为", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
         }
-        menu.PlacementTarget = BtnRecent;
-        menu.IsOpen = true;
+
+        string existingManifest = BoardStorageService.GetManifestPath(target);
+        if (File.Exists(existingManifest))
+        {
+            if (MessageBox.Show(this, "目标文件夹中已存在一个参考画布工程，是否覆盖保存？", "覆盖确认", MessageBoxButton.YesNo, MessageBoxImage.Warning) != MessageBoxResult.Yes)
+                return;
+        }
+
+        try
+        {
+            SaveNow();
+            int copied = BoardStorageService.SaveAsNewFolder(_projectDir, _doc, target);
+            LoadProject(target);
+            ShowToast($"已另存为工程「{_doc.Name}」（复制 {copied} 个素材）");
+        }
+        catch (Exception ex)
+        {
+            MessageBox.Show(this, $"另存为失败：{ex.Message}", "另存为错误", MessageBoxButton.OK, MessageBoxImage.Error);
+        }
     }
 
     private void ImportFiles_Click(object sender, RoutedEventArgs e)

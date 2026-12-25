@@ -1,0 +1,30 @@
+<Window x:Class="SnipPin.Windows.CountdownOverlayWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="倒计时"
+        Width="136" Height="136"
+        WindowStyle="None"
+        AllowsTransparency="True"
+        Background="Transparent"
+        ResizeMode="NoResize"
+        ShowInTaskbar="False"
+        Topmost="True"
+        IsHitTestVisible="False"
+        Focusable="False">
+    <Grid>
+        <Ellipse Fill="#CC14171F" Stroke="#CC20A0FF" StrokeThickness="4" Margin="8">
+            <Ellipse.Effect>
+                <DropShadowEffect BlurRadius="18" ShadowDepth="0" Opacity="0.55" Color="#20A0FF"/>
+            </Ellipse.Effect>
+        </Ellipse>
+        <TextBlock x:Name="TxtNumber"
+                   Text="3"
+                   Foreground="White"
+                   FontFamily="Segoe UI"
+                   FontSize="64"
+                   FontWeight="Bold"
+                   HorizontalAlignment="Center"
+                   VerticalAlignment="Center"
+                   Margin="0,-4,0,0"/>
+    </Grid>
+</Window>

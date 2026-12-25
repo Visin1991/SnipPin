@@ -23,6 +23,8 @@ public partial class App : Application
     private ScreenRecorderService? _activeRecorder;
     private RecordingBorderWindow? _recordingBorder;
     private RecordingBarWindow? _recordingBar;
+    private PreRecordBarWindow? _preRecordBar;
+    private CountdownOverlayWindow? _countdownOverlay;
     private System.Threading.CancellationTokenSource? _countdownCts;
     private bool _recordingFinalizing;
 
@@ -60,7 +62,7 @@ public partial class App : Application
             onRecordVideo: () => ToggleOrStartRecord(RecordFormat.Mp4),
             onRecordGif: () => ToggleOrStartRecord(RecordFormat.Gif),
             onStopRecording: () => _ = StopRecordingAsync(),
-            isRecording: () => _activeRecorder != null || _countdownCts != null,
+            isRecording: () => _activeRecorder != null || _countdownCts != null || _preRecordBar != null,
             onPin: PinFromClipboard,
             onOpenBoard: f => OpenBoard(f),
             onTogglePins: () => PinManager.ToggleAllVisibility(),
@@ -179,6 +181,11 @@ public partial class App : Application
 
     public void ToggleOrStartRecord(RecordFormat format)
     {
+        if (_preRecordBar != null)
+        {
+            _preRecordBar.Activate();
+            return;
+        }
         if (_activeRecorder != null || _countdownCts != null)
         {
             _ = StopRecordingAsync();
@@ -217,10 +224,10 @@ public partial class App : Application
                     SendBitmapToBoard(res.Image, "Snip");
                     break;
                 case SnipAction.RecordVideo:
-                    _ = BeginRecordingAsync(res.ScreenRect, RecordFormat.Mp4);
+                    BeginRecordingFlow(res.ScreenRect, RecordFormat.Mp4);
                     break;
                 case SnipAction.RecordGif:
-                    _ = BeginRecordingAsync(res.ScreenRect, RecordFormat.Gif);
+                    BeginRecordingFlow(res.ScreenRect, RecordFormat.Gif);
                     break;
                 case SnipAction.Copy when !string.IsNullOrEmpty(res.SavedPath):
                     TrayService.ShowTip("已复制并自动保存", Path.GetFileName(res.SavedPath));
@@ -236,38 +243,77 @@ public partial class App : Application
         overlay.Show();
     }
 
-    private async System.Threading.Tasks.Task BeginRecordingAsync(PixelRect screenRect, RecordFormat format)
+    private void BeginRecordingFlow(PixelRect screenRect, RecordFormat initialFormat)
     {
-        if (_activeRecorder != null || _countdownCts != null || _recordingFinalizing)
+        if (_activeRecorder != null || _countdownCts != null || _recordingFinalizing || _preRecordBar != null)
             return;
 
-        // Normalize even dimensions for H.264 MP4
-        int w = format == RecordFormat.Mp4 ? Math.Max(4, screenRect.Width & ~1) : Math.Max(4, screenRect.Width);
-        int h = format == RecordFormat.Mp4 ? Math.Max(4, screenRect.Height & ~1) : Math.Max(4, screenRect.Height);
+        // Normalize even dimensions for H.264 MP4 compatibility
+        int w = Math.Max(4, screenRect.Width & ~1);
+        int h = Math.Max(4, screenRect.Height & ~1);
         var normalized = new PixelRect(screenRect.X, screenRect.Y, w, h);
 
         _recordingBorder = new RecordingBorderWindow(normalized);
+        _recordingBorder.SetCountdown(true);
+        _recordingBorder.Show();
+
+        var preBar = new PreRecordBarWindow(normalized, initialFormat, ConfigService.Config);
+        _preRecordBar = preBar;
+        preBar.Closed += (_, _) =>
+        {
+            _preRecordBar = null;
+            var choice = preBar.Result;
+            if (choice == null || !choice.Start)
+            {
+                CloseRecordingChrome();
+                return;
+            }
+
+            // Persist user's chosen pre-record settings
+            var cfg = ConfigService.Config;
+            if (choice.Format == RecordFormat.Gif)
+            {
+                cfg.GifFps = choice.Fps;
+                cfg.GifQuality = choice.GifQuality;
+                cfg.GifMaxWidth = choice.GifMaxWidth;
+            }
+            else
+            {
+                cfg.VideoFps = choice.Fps;
+                cfg.VideoBitrateMbps = choice.VideoBitrateMbps;
+            }
+            cfg.RecordCountdownSeconds = choice.CountdownSeconds;
+            cfg.RecordCursor = choice.RecordCursor;
+            ConfigService.Save(cfg, applyStartup: false);
+
+            _ = StartRecordingWithCountdownAsync(normalized, choice.Format, choice.CountdownSeconds);
+        };
+        preBar.Show();
+    }
+
+    private async System.Threading.Tasks.Task StartRecordingWithCountdownAsync(PixelRect normalized, RecordFormat format, int countdownSeconds)
+    {
+        _recordingBorder?.SetCountdown(countdownSeconds > 0);
         _recordingBar = new RecordingBarWindow(
             normalized,
             format,
             onPauseToggle: ToggleRecordingPause,
             onStop: () => _ = StopRecordingAsync(),
             onCancel: () => _ = CancelRecordingAsync());
-
-        _recordingBorder.Show();
         _recordingBar.Show();
 
-        int countdown = ConfigService.Config.RecordCountdownSeconds;
-        if (countdown > 0)
+        if (countdownSeconds > 0)
         {
             _countdownCts = new CancellationTokenSource();
             var token = _countdownCts.Token;
-            _recordingBorder.SetCountdown(true);
+            _countdownOverlay = new CountdownOverlayWindow(normalized, countdownSeconds);
+            _countdownOverlay.Show();
             try
             {
-                for (int s = countdown; s >= 1; s--)
+                for (int s = countdownSeconds; s >= 1; s--)
                 {
                     _recordingBar.ShowCountdown(s);
+                    _countdownOverlay.SetNumber(s);
                     await System.Threading.Tasks.Task.Delay(1000, token);
                 }
             }
@@ -278,11 +324,16 @@ public partial class App : Application
                 CloseRecordingChrome();
                 return;
             }
+            finally
+            {
+                try { _countdownOverlay?.Close(); } catch { }
+                _countdownOverlay = null;
+            }
             _countdownCts?.Dispose();
             _countdownCts = null;
-            _recordingBorder.SetCountdown(false);
         }
 
+        _recordingBorder?.SetCountdown(false);
         string ext = format == RecordFormat.Gif ? ".gif" : ".mp4";
         string outputPath = ConfigService.BuildRecordFilePath(ext);
         var recorder = new ScreenRecorderService(normalized, format, outputPath, ConfigService.Config);
@@ -302,6 +353,11 @@ public partial class App : Application
 
     private async System.Threading.Tasks.Task StopRecordingAsync()
     {
+        if (_preRecordBar != null)
+        {
+            _preRecordBar.Close();
+            return;
+        }
         if (_countdownCts != null)
         {
             _countdownCts.Cancel();
@@ -348,6 +404,11 @@ public partial class App : Application
 
     private async System.Threading.Tasks.Task CancelRecordingAsync()
     {
+        if (_preRecordBar != null)
+        {
+            _preRecordBar.Close();
+            return;
+        }
         if (_countdownCts != null)
         {
             _countdownCts.Cancel();
@@ -374,8 +435,12 @@ public partial class App : Application
 
     private void CloseRecordingChrome()
     {
+        try { _preRecordBar?.Close(); } catch { }
+        try { _countdownOverlay?.Close(); } catch { }
         try { _recordingBar?.Close(); } catch { }
         try { _recordingBorder?.Close(); } catch { }
+        _preRecordBar = null;
+        _countdownOverlay = null;
         _recordingBar = null;
         _recordingBorder = null;
     }

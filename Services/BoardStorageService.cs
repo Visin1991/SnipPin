@@ -285,6 +285,58 @@ public static class BoardStorageService
     }
 
     /// <summary>
+    /// Saves the current board layout and copies all referenced media files into a new project folder.
+    /// Excludes thumbnail cache (.snippin). Returns the number of media files copied.
+    /// </summary>
+    public static int SaveAsNewFolder(string sourceProjectDir, BoardDocument doc, string targetDir)
+    {
+        string fullSrc = Path.GetFullPath(sourceProjectDir).TrimEnd(Path.DirectorySeparatorChar);
+        string fullDst = Path.GetFullPath(targetDir).TrimEnd(Path.DirectorySeparatorChar);
+        if (string.Equals(fullSrc, fullDst, StringComparison.OrdinalIgnoreCase))
+            throw new InvalidOperationException("目标文件夹不能与当前工程文件夹相同");
+
+        if (!Directory.Exists(fullDst))
+            Directory.CreateDirectory(fullDst);
+
+        var cloned = doc.SnapshotLayout();
+        cloned.Name = new DirectoryInfo(fullDst).Name;
+
+        int copied = 0;
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in cloned.Items)
+        {
+            if (item.Type is BoardItemType.Note or BoardItemType.Color) continue;
+            if (string.IsNullOrWhiteSpace(item.File)) continue;
+
+            string norm = NormalizeRelative(item.File);
+            if (!seen.Add(norm)) continue;
+
+            string srcFile = ResolveItemPath(fullSrc, item);
+            if (!File.Exists(srcFile)) continue;
+
+            string dstFile = Path.GetFullPath(Path.Combine(fullDst, norm));
+            if (!dstFile.StartsWith(fullDst + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase))
+            {
+                // External rooted file fallback: copy directly into target root
+                string name = Path.GetFileName(srcFile);
+                dstFile = Path.Combine(fullDst, name);
+                item.File = NormalizeRelative(name);
+            }
+
+            string? dstParent = Path.GetDirectoryName(dstFile);
+            if (!string.IsNullOrEmpty(dstParent) && !Directory.Exists(dstParent))
+                Directory.CreateDirectory(dstParent);
+
+            File.Copy(srcFile, dstFile, overwrite: true);
+            copied++;
+        }
+
+        SaveAtomic(fullDst, cloned);
+        return copied;
+    }
+
+    /// <summary>
     /// Computes a clean shelf-packed layout for items (PureRef-style Auto Pack).
     /// </summary>
     public static void AutoPackLayout(IList<BoardItem> items, double gap = 18.0)

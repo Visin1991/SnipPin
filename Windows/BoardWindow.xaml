@@ -78,29 +78,30 @@
             <RowDefinition Height="*"/>
         </Grid.RowDefinitions>
 
-        <!-- Minimalist Top Header Bar -->
-        <Border Grid.Row="0" Background="#F0181A20" BorderBrush="#26FFFFFF" BorderThickness="0,0,0,1" Padding="10,0">
-            <Grid>
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BtnOpenProject" Style="{StaticResource BarBtn}" Content="打开工程..." Click="OpenProject_Click" ToolTip="选择或新建文件夹作为参考画布工程"/>
-                    <Button x:Name="BtnRecent" Style="{StaticResource BarBtn}" Content="最近 ▾" Click="Recent_Click"/>
-                    <Rectangle Width="1" Height="18" Fill="#2EFFFFFF" Margin="8,0"/>
-                    <TextBlock x:Name="TxtProjectName" Text="未打开工程" Foreground="#F0F4FA" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TxtStatus" Text="" Foreground="#8E99B0" FontSize="11.5" Margin="10,1,0,0" VerticalAlignment="Center"/>
+        <!-- Minimalist Top Header Bar (compact so buttons never clip on narrower windows) -->
+        <Border Grid.Row="0" Background="#F0181A20" BorderBrush="#26FFFFFF" BorderThickness="0,0,0,1" Padding="8,0">
+            <DockPanel LastChildFill="True">
+                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
+                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="+ 素材" Click="ImportFiles_Click" ToolTip="导入图片、GIF 或 MP4 视频"/>
+                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="+ 便签" Click="AddNote_Click"/>
+                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="排列" Click="AutoPack_Click" ToolTip="按紧凑瀑布流自动排列全部未锁定素材"/>
+                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="适配" Click="FitAll_Click" ToolTip="适配全部内容到视口 (F)"/>
+                    <Rectangle Width="1" Height="16" Fill="#2EFFFFFF" Margin="5,0"/>
+                    <ToggleButton x:Name="BtnTopmost" Style="{StaticResource BarToggle}" Padding="8,0" Content="置顶" Click="Topmost_Click" ToolTip="始终保持画布窗口在最前"/>
+                    <ToggleButton x:Name="BtnClickThrough" Style="{StaticResource BarToggle}" Padding="8,0" Content="穿透" Click="ClickThrough_Click" ToolTip="开启鼠标穿透（按全局 Ctrl+Shift+X 或托盘恢复）"/>
+                    <Rectangle Width="1" Height="16" Fill="#2EFFFFFF" Margin="5,0"/>
+                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="另存为" Click="SaveAsFolder_Click" ToolTip="将当前整个画布与素材另存为新工程文件夹"/>
+                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="ZIP" Click="ExportZip_Click" ToolTip="打包工程清单与全部素材为分享用 ZIP"/>
+                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="目录" Click="OpenFolder_Click" ToolTip="在资源管理器中打开当前工程文件夹"/>
                 </StackPanel>
 
-                <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <Button Style="{StaticResource BarBtn}" Content="+ 导入素材" Click="ImportFiles_Click" ToolTip="导入图片、GIF 或 MP4 视频"/>
-                    <Button Style="{StaticResource BarBtn}" Content="+ 便签" Click="AddNote_Click"/>
-                    <Button Style="{StaticResource BarBtn}" Content="自动排列" Click="AutoPack_Click" ToolTip="按紧凑瀑布流排列全部未锁定素材"/>
-                    <Button Style="{StaticResource BarBtn}" Content="适配 (F)" Click="FitAll_Click"/>
-                    <Rectangle Width="1" Height="18" Fill="#2EFFFFFF" Margin="6,0"/>
-                    <ToggleButton x:Name="BtnTopmost" Style="{StaticResource BarToggle}" Content="置顶" Click="Topmost_Click" ToolTip="始终保持画布窗口在最前"/>
-                    <ToggleButton x:Name="BtnClickThrough" Style="{StaticResource BarToggle}" Content="穿透" Click="ClickThrough_Click" ToolTip="开启鼠标穿透（按全局 Ctrl+Shift+X 或托盘恢复）"/>
-                    <Button Style="{StaticResource BarBtn}" Content="打包 ZIP" Click="ExportZip_Click" ToolTip="打包工程清单与全部素材为分享用 ZIP"/>
-                    <Button Style="{StaticResource BarBtn}" Content="打开目录" Click="OpenFolder_Click"/>
+                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
+                    <Button x:Name="BtnProjectMenu" Style="{StaticResource BarBtn}" Padding="9,0" Content="工程 ▾" Click="ProjectMenu_Click" ToolTip="打开/新建/另存为工程、最近工程"/>
+                    <Rectangle Width="1" Height="16" Fill="#2EFFFFFF" Margin="6,0"/>
+                    <TextBlock x:Name="TxtProjectName" Text="未打开工程" Foreground="#F0F4FA" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="180"/>
+                    <TextBlock x:Name="TxtStatus" Text="" Foreground="#8E99B0" FontSize="11.5" Margin="8,1,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
                 </StackPanel>
-            </Grid>
+            </DockPanel>
         </Border>
 
         <!-- Infinite Canvas Viewport -->
