@@ -284,14 +284,26 @@
                         <Grid Margin="0,4">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="150"/>
-                                <ColumnDefinition Width="180"/>
+                                <ColumnDefinition Width="190"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="GIF 画质 / 体积"/>
+                            <ComboBox x:Name="CmbGifQuality" Grid.Column="1" Height="28" VerticalContentAlignment="Center">
+                                <ComboBoxItem Content="体积优先 (64 色 · 最小)" Tag="0"/>
+                                <ComboBoxItem Content="均衡推荐 (128 色)" Tag="1"/>
+                                <ComboBoxItem Content="高画质 (256 色 · 体积较大)" Tag="2"/>
+                            </ComboBox>
+                        </Grid>
+                        <Grid Margin="0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="190"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Style="{StaticResource FieldLabel}" Text="GIF 帧率"/>
                             <ComboBox x:Name="CmbGifFps" Grid.Column="1" Height="28" VerticalContentAlignment="Center">
-                                <ComboBoxItem Content="6 FPS" Tag="6"/>
-                                <ComboBoxItem Content="8 FPS" Tag="8"/>
-                                <ComboBoxItem Content="10 FPS" Tag="10"/>
-                                <ComboBoxItem Content="12 FPS（推荐）" Tag="12"/>
+                                <ComboBoxItem Content="5 FPS（超小体积）" Tag="5"/>
+                                <ComboBoxItem Content="8 FPS（省体积）" Tag="8"/>
+                                <ComboBoxItem Content="10 FPS（推荐）" Tag="10"/>
+                                <ComboBoxItem Content="12 FPS" Tag="12"/>
                                 <ComboBoxItem Content="15 FPS" Tag="15"/>
                                 <ComboBoxItem Content="20 FPS" Tag="20"/>
                             </ComboBox>
@@ -299,17 +311,20 @@
                         <Grid Margin="0,6">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="150"/>
-                                <ColumnDefinition Width="180"/>
+                                <ColumnDefinition Width="190"/>
                             </Grid.ColumnDefinitions>
                             <TextBlock Style="{StaticResource FieldLabel}" Text="GIF 最大宽度"/>
                             <ComboBox x:Name="CmbGifMaxWidth" Grid.Column="1" Height="28" VerticalContentAlignment="Center">
-                                <ComboBoxItem Content="保持原始尺寸" Tag="0"/>
-                                <ComboBoxItem Content="1280 px" Tag="1280"/>
+                                <ComboBoxItem Content="480 px（超小体积）" Tag="480"/>
+                                <ComboBoxItem Content="640 px（省体积）" Tag="640"/>
+                                <ComboBoxItem Content="800 px（推荐）" Tag="800"/>
                                 <ComboBoxItem Content="960 px" Tag="960"/>
-                                <ComboBoxItem Content="800 px（推荐体积）" Tag="800"/>
-                                <ComboBoxItem Content="640 px" Tag="640"/>
+                                <ComboBoxItem Content="1280 px" Tag="1280"/>
+                                <ComboBoxItem Content="保持原始尺寸（体积很大）" Tag="0"/>
                             </ComboBox>
                         </Grid>
+                        <TextBlock Text="提示：全屏或长时间录制建议使用 MP4，体积通常只有 GIF 的 1/10 ~ 1/30。"
+                                   FontSize="11.5" Foreground="#6B768B" Margin="0,2,0,0" TextWrapping="Wrap"/>
 
                         <TextBlock Style="{StaticResource SectionLabel}" Text="录制选项"/>
                         <CheckBox x:Name="ChkRecordCursor" Content="录制画面时包含鼠标指针"/>

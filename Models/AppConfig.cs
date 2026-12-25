@@ -141,8 +141,9 @@ public sealed class AppConfig
     // Recording
     public int VideoFps { get; set; } = 30;
     public int VideoBitrateMbps { get; set; } = 5;
-    public int GifFps { get; set; } = 12;
-    public int GifMaxWidth { get; set; } = 0; // 0 = original width
+    public int GifFps { get; set; } = 10;
+    public int GifMaxWidth { get; set; } = 800; // 0 = original width
+    public int GifQuality { get; set; } = 1; // 0=Compact(64c), 1=Balanced(128c), 2=High(256c)
     public bool RecordCursor { get; set; } = true;
     public int RecordCountdownSeconds { get; set; } = 0; // 0 or 3
     public bool CopyFileAfterRecord { get; set; } = true;

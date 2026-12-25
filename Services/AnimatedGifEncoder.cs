@@ -4,10 +4,20 @@ using System.IO;
 
 namespace SnipPin.Services;
 
+public enum GifQualityPreset
+{
+    Compact = 0,   // 64 colors, stronger noise tolerance, smallest size
+    Balanced = 1,  // 128 colors, moderate tolerance, shared GCT reuse (default)
+    High = 2       // 256 colors, low tolerance, sharpest color fidelity
+}
+
 /// <summary>
-/// Pure C# GIF89a animated encoder with frame deduplication, dirty-rect delta sub-frames,
-/// Median-Cut 256-color quantization, 15-bit RGB lookup acceleration, and LZW compression.
-/// Zero external dependencies.
+/// Pure C# GIF89a animated encoder optimized for screen recordings:
+/// - Exact + perceptual-tolerance frame deduplication
+/// - Shared Global Color Table (GCT) reuse across frames (0-byte palette overhead on typical UI recordings)
+/// - Minimal power-of-two palette + LZW minCodeSize
+/// - Tight transparent dirty-rect delta sub-frames compared against actual rendered pixels (no drift)
+/// - Median-Cut quantization + RGB555 lookup cache + fast hash-based LZW compression
 /// </summary>
 public sealed class AnimatedGifEncoder : IDisposable
 {
@@ -15,16 +25,28 @@ public sealed class AnimatedGifEncoder : IDisposable
     private readonly bool _ownsStream;
     private readonly int _width;
     private readonly int _height;
+    private readonly int _maxColors;
+    private readonly int _colorTolerance;
+    private readonly double _gctReuseMaxAvgErr;
+
     private bool _headerWritten;
     private bool _finished;
 
-    private byte[]? _prevCommittedBgra;
+    // Global color table written once in header (when available)
+    private byte[]? _gctPalette;
+    private int _gctSize;
+    private int _gctBits;
+    private byte _gctTransparentIdx;
+    private int _gctOpaqueCount;
+
+    // Actual RGB currently shown by the GIF player (prevents tolerance drift)
+    private byte[]? _prevRenderedBgra;
     private byte[]? _pendingBgra;
     private int _pendingDelayMs;
     private bool _hasPending;
     public int FrameCount { get; private set; }
 
-    public AnimatedGifEncoder(string outputPath, int width, int height)
+    public AnimatedGifEncoder(string outputPath, int width, int height, GifQualityPreset quality = GifQualityPreset.Balanced)
     {
         if (width <= 0 || height <= 0 || width > 65535 || height > 65535)
             throw new ArgumentOutOfRangeException(nameof(width), "GIF 尺寸必须在 1~65535 之间");
@@ -37,15 +59,24 @@ public sealed class AnimatedGifEncoder : IDisposable
         _ownsStream = true;
         _width = width;
         _height = height;
+        (_maxColors, _colorTolerance, _gctReuseMaxAvgErr) = GetPresetParams(quality);
     }
 
-    public AnimatedGifEncoder(Stream stream, int width, int height)
+    public AnimatedGifEncoder(Stream stream, int width, int height, GifQualityPreset quality = GifQualityPreset.Balanced)
     {
         _stream = stream;
         _ownsStream = false;
         _width = width;
         _height = height;
+        (_maxColors, _colorTolerance, _gctReuseMaxAvgErr) = GetPresetParams(quality);
     }
+
+    private static (int MaxColors, int Tolerance, double GctReuseAvgErr) GetPresetParams(GifQualityPreset quality) => quality switch
+    {
+        GifQualityPreset.Compact => (64, 14, 24.0),
+        GifQualityPreset.High => (256, 2, 7.0),
+        _ => (128, 8, 15.0)
+    };
 
     public void AddFrame(byte[] bgraPixels, int delayMs)
     {
@@ -65,8 +96,15 @@ public sealed class AnimatedGifEncoder : IDisposable
             return;
         }
 
-        // Coalesce identical consecutive frames into duration
-        if (FramesEqual(_pendingBgra!, bgraPixels, expected))
+        // Fast exact-duplicate coalescing
+        if (_pendingBgra!.AsSpan(0, expected).SequenceEqual(bgraPixels.AsSpan(0, expected)))
+        {
+            _pendingDelayMs += delayMs;
+            return;
+        }
+
+        // Perceptual near-duplicate coalescing (absorbs ClearType/Acrylic +-2 shimmer with zero lost duration)
+        if (_colorTolerance > 0 && FramesWithinTolerance(_pendingBgra!, bgraPixels, expected, _colorTolerance))
         {
             _pendingDelayMs += delayMs;
             return;
@@ -99,71 +137,104 @@ public sealed class AnimatedGifEncoder : IDisposable
         if (!_hasPending || _pendingBgra == null) return;
         _hasPending = false;
 
+        int cs = Math.Clamp((int)Math.Round(_pendingDelayMs / 10.0), 2, 65000);
+
         if (!_headerWritten)
         {
-            WriteHeaderAndLoop();
+            // Build optimal Global Color Table from first frame (reserving 1 slot for transparency)
+            int maxOpaque = Math.Max(2, _maxColors - 1);
+            var opaqueColors = BuildMedianCutPalette(_pendingBgra, _width, _height, 0, 0, _width, _height, maxOpaque, null, 0);
+            int opaqueCount = opaqueColors.Length / 3;
+            int totalNeeded = Math.Max(4, opaqueCount + 1);
+            (_gctSize, _gctBits) = NextPowerOfTwo(totalNeeded, _maxColors);
+            _gctOpaqueCount = Math.Min(opaqueCount, _gctSize - 1);
+            _gctTransparentIdx = (byte)(_gctSize - 1);
+
+            _gctPalette = new byte[_gctSize * 3];
+            Buffer.BlockCopy(opaqueColors, 0, _gctPalette, 0, _gctOpaqueCount * 3);
+
+            WriteHeaderAndLoop(_gctPalette, _gctBits);
             _headerWritten = true;
+
+            _prevRenderedBgra = new byte[_pendingBgra.Length];
+            EncodeFullFrame(_pendingBgra, cs, useGlobalTable: true);
+            FrameCount++;
+            return;
         }
 
-        int frameDelayMs = _pendingDelayMs;
-        // Split very long static pauses into <= 60s chunks (ushort centiseconds max = 65535)
-        int cs = Math.Clamp((int)Math.Round(frameDelayMs / 10.0), 2, 65000);
-
-        if (_prevCommittedBgra == null)
+        // Check dirty rect against actual rendered pixels currently displayed on screen
+        var (minX, minY, boxW, boxH, changedPixels) = FindDirtyRect(_prevRenderedBgra!, _pendingBgra, _width, _height, _colorTolerance);
+        if (boxW <= 0 || boxH <= 0)
         {
-            EncodeFullFrame(_pendingBgra, cs);
-            _prevCommittedBgra = new byte[_pendingBgra.Length];
-            Buffer.BlockCopy(_pendingBgra, 0, _prevCommittedBgra, 0, _pendingBgra.Length);
+            // Visually unchanged (within tolerance): fold duration into previous frame
+            return;
         }
+
+        long fullArea = (long)_width * _height;
+        long boxArea = (long)boxW * boxH;
+        bool useDelta = changedPixels < (long)(boxArea * 0.90) || boxArea < (long)(fullArea * 0.85);
+
+        if (useDelta)
+            EncodeDeltaFrame(_prevRenderedBgra!, _pendingBgra, minX, minY, boxW, boxH, cs);
         else
-        {
-            var (minX, minY, boxW, boxH, changedPixels) = FindDirtyRect(_prevCommittedBgra, _pendingBgra, _width, _height);
-            if (boxW <= 0 || boxH <= 0)
-            {
-                return;
-            }
-
-            long fullArea = (long)_width * _height;
-            long boxArea = (long)boxW * boxH;
-            bool useDelta = boxArea < (long)(fullArea * 0.75) || changedPixels < (long)(boxArea * 0.85);
-
-            if (useDelta)
-                EncodeDeltaFrame(_prevCommittedBgra, _pendingBgra, minX, minY, boxW, boxH, cs);
-            else
-                EncodeFullFrame(_pendingBgra, cs);
-
-            Buffer.BlockCopy(_pendingBgra, 0, _prevCommittedBgra, 0, _pendingBgra.Length);
-        }
+            EncodeFullFrame(_pendingBgra, cs, useGlobalTable: false);
 
         FrameCount++;
     }
 
-    private void WriteHeaderAndLoop()
+    private void WriteHeaderAndLoop(byte[] gctRgb, int gctBits)
     {
-        // GIF89a header
         _stream.Write("GIF89a"u8);
-
-        // Logical Screen Descriptor (no global color table; every frame carries an optimal local table)
         WriteUInt16((ushort)_width);
         WriteUInt16((ushort)_height);
-        _stream.WriteByte(0x70); // No GCT, 8-bit color resolution
+        // GCT flag (0x80) | color resolution 8-bit (0x70) | GCT size bits (gctBits - 1)
+        int sizeField = Math.Clamp(gctBits - 1, 0, 7);
+        _stream.WriteByte((byte)(0x80 | 0x70 | sizeField));
         _stream.WriteByte(0x00); // Bg color index
         _stream.WriteByte(0x00); // Pixel aspect ratio
+        _stream.Write(gctRgb, 0, gctRgb.Length);
 
         // NETSCAPE2.0 infinite loop extension
-        _stream.WriteByte(0x21); // Extension introducer
-        _stream.WriteByte(0xFF); // Application extension
-        _stream.WriteByte(0x0B); // Block size 11
+        _stream.WriteByte(0x21);
+        _stream.WriteByte(0xFF);
+        _stream.WriteByte(0x0B);
         _stream.Write("NETSCAPE2.0"u8);
-        _stream.WriteByte(0x03); // Sub-block size 3
-        _stream.WriteByte(0x01); // Loop sub-block ID
-        WriteUInt16(0x0000);     // 0 = loop forever
-        _stream.WriteByte(0x00); // Block terminator
+        _stream.WriteByte(0x03);
+        _stream.WriteByte(0x01);
+        WriteUInt16(0x0000);
+        _stream.WriteByte(0x00);
     }
 
-    private void EncodeFullFrame(byte[] bgra, int delayCentiseconds)
+    private void EncodeFullFrame(byte[] bgra, int delayCentiseconds, bool useGlobalTable)
     {
-        var palette = BuildMedianCutPalette(bgra, _width, _height, 0, 0, _width, _height, 256, null);
+        byte[] palOpaque;
+        int palBits;
+        bool emitLct;
+
+        if (useGlobalTable && _gctPalette != null)
+        {
+            palOpaque = _gctPalette;
+            palBits = _gctBits;
+            emitLct = false;
+        }
+        else if (_gctPalette != null && CanReuseGlobalPalette(bgra, 0, 0, _width, _height, null, 0))
+        {
+            palOpaque = _gctPalette;
+            palBits = _gctBits;
+            emitLct = false;
+        }
+        else
+        {
+            var rawPal = BuildMedianCutPalette(bgra, _width, _height, 0, 0, _width, _height, _maxColors, null, 0);
+            int rawCount = Math.Max(2, rawPal.Length / 3);
+            int lctSize;
+            (lctSize, palBits) = NextPowerOfTwo(rawCount, _maxColors);
+            palOpaque = new byte[lctSize * 3];
+            Buffer.BlockCopy(rawPal, 0, palOpaque, 0, Math.Min(rawPal.Length, palOpaque.Length));
+            emitLct = true;
+        }
+
+        int searchCount = (!emitLct && _gctPalette != null) ? _gctOpaqueCount : palOpaque.Length / 3;
         var lut = new short[32768];
         Array.Fill(lut, (short)-1);
 
@@ -174,21 +245,56 @@ public sealed class AnimatedGifEncoder : IDisposable
             byte b = bgra[p];
             byte g = bgra[p + 1];
             byte r = bgra[p + 2];
-            indices[i] = MapColor(r, g, b, palette, lut);
+            byte idx = MapColor(r, g, b, palOpaque, searchCount, lut);
+            indices[i] = idx;
+
+            if (_prevRenderedBgra != null)
+            {
+                int pi = idx * 3;
+                _prevRenderedBgra[p] = palOpaque[pi + 2];
+                _prevRenderedBgra[p + 1] = palOpaque[pi + 1];
+                _prevRenderedBgra[p + 2] = palOpaque[pi];
+                _prevRenderedBgra[p + 3] = 255;
+            }
         }
 
+        int minCodeSize = Math.Max(2, palBits);
         WriteGraphicControlExtension(delayCentiseconds, hasTransparency: false, transparentIndex: 0);
-        WriteImageDescriptor(0, 0, _width, _height, palette);
-        WriteLzwData(indices, 8);
+        WriteImageDescriptor(0, 0, _width, _height, emitLct ? palOpaque : null, palBits);
+        WriteLzwData(indices, minCodeSize);
     }
 
-    private void EncodeDeltaFrame(byte[] prevBgra, byte[] currBgra, int x0, int y0, int bw, int bh, int delayCentiseconds)
+    private void EncodeDeltaFrame(byte[] prevRendered, byte[] currBgra, int x0, int y0, int bw, int bh, int delayCentiseconds)
     {
-        const byte transparentIdx = 255;
-        var palette = BuildMedianCutPalette(currBgra, _width, _height, x0, y0, bw, bh, 255, prevBgra);
-        // Ensure palette has exact 256 entries (index 255 reserved for transparency)
-        var fullPalette = new byte[256 * 3];
-        Buffer.BlockCopy(palette, 0, fullPalette, 0, Math.Min(palette.Length, 255 * 3));
+        bool reuseGct = _gctPalette != null && CanReuseGlobalPalette(currBgra, x0, y0, bw, bh, prevRendered, _colorTolerance);
+
+        byte[] palRgb;
+        int palBits;
+        int opaqueLimit;
+        byte transparentIdx;
+        bool emitLct;
+
+        if (reuseGct)
+        {
+            palRgb = _gctPalette!;
+            palBits = _gctBits;
+            opaqueLimit = _gctOpaqueCount;
+            transparentIdx = _gctTransparentIdx;
+            emitLct = false;
+        }
+        else
+        {
+            int maxOpaque = Math.Max(2, _maxColors - 1);
+            var rawPal = BuildMedianCutPalette(currBgra, _width, _height, x0, y0, bw, bh, maxOpaque, prevRendered, _colorTolerance);
+            int opaqueCount = Math.Max(1, rawPal.Length / 3);
+            int lctSize;
+            (lctSize, palBits) = NextPowerOfTwo(opaqueCount + 1, _maxColors);
+            palRgb = new byte[lctSize * 3];
+            opaqueLimit = Math.Min(opaqueCount, lctSize - 1);
+            Buffer.BlockCopy(rawPal, 0, palRgb, 0, opaqueLimit * 3);
+            transparentIdx = (byte)(lctSize - 1);
+            emitLct = true;
+        }
 
         var lut = new short[32768];
         Array.Fill(lut, (short)-1);
@@ -204,54 +310,98 @@ public sealed class AnimatedGifEncoder : IDisposable
                 byte b = currBgra[p];
                 byte g = currBgra[p + 1];
                 byte r = currBgra[p + 2];
-                if (b == prevBgra[p] && g == prevBgra[p + 1] && r == prevBgra[p + 2])
+                if (IsWithinTolerance(r, g, b, prevRendered[p + 2], prevRendered[p + 1], prevRendered[p], _colorTolerance))
                 {
                     indices[dst++] = transparentIdx;
                 }
                 else
                 {
-                    indices[dst++] = MapColor(r, g, b, palette, lut);
+                    byte idx = MapColor(r, g, b, palRgb, opaqueLimit, lut);
+                    indices[dst++] = idx;
+
+                    // Record exact quantized pixel displayed by GIF player
+                    int pi = idx * 3;
+                    prevRendered[p] = palRgb[pi + 2];
+                    prevRendered[p + 1] = palRgb[pi + 1];
+                    prevRendered[p + 2] = palRgb[pi];
+                    prevRendered[p + 3] = 255;
                 }
             }
         }
 
+        int minCodeSize = Math.Max(2, palBits);
         WriteGraphicControlExtension(delayCentiseconds, hasTransparency: true, transparentIndex: transparentIdx);
-        WriteImageDescriptor(x0, y0, bw, bh, fullPalette);
-        WriteLzwData(indices, 8);
+        WriteImageDescriptor(x0, y0, bw, bh, emitLct ? palRgb : null, palBits);
+        WriteLzwData(indices, minCodeSize);
+    }
+
+    private bool CanReuseGlobalPalette(byte[] bgra, int x0, int y0, int bw, int bh, byte[]? prevRendered, int tol)
+    {
+        if (_gctPalette == null || _gctOpaqueCount <= 0) return false;
+
+        long area = (long)bw * bh;
+        int step = Math.Max(1, (int)Math.Sqrt(area / 1200.0));
+        double totalDist = 0;
+        int sampled = 0;
+
+        var lut = new short[32768];
+        Array.Fill(lut, (short)-1);
+
+        for (int y = y0; y < y0 + bh; y += step)
+        {
+            int row = y * _width * 4;
+            for (int x = x0; x < x0 + bw; x += step)
+            {
+                int p = row + x * 4;
+                byte b = bgra[p];
+                byte g = bgra[p + 1];
+                byte r = bgra[p + 2];
+                if (prevRendered != null && IsWithinTolerance(r, g, b, prevRendered[p + 2], prevRendered[p + 1], prevRendered[p], tol))
+                    continue;
+
+                byte idx = MapColor(r, g, b, _gctPalette, _gctOpaqueCount, lut);
+                int pi = idx * 3;
+                int dr = r - _gctPalette[pi];
+                int dg = g - _gctPalette[pi + 1];
+                int db = b - _gctPalette[pi + 2];
+                totalDist += Math.Sqrt(dr * dr + dg * dg + db * db);
+                sampled++;
+            }
+        }
+
+        if (sampled == 0) return true;
+        return (totalDist / sampled) <= _gctReuseMaxAvgErr;
     }
 
     private void WriteGraphicControlExtension(int delayCs, bool hasTransparency, byte transparentIndex)
     {
-        _stream.WriteByte(0x21); // Extension introducer
-        _stream.WriteByte(0xF9); // Graphic Control Label
-        _stream.WriteByte(0x04); // Block size
-        // Disposal method = 1 (leave previous frame in place), transparency bit = 0x01
-        byte packed = (byte)((1 << 2) | (hasTransparency ? 1 : 0));
+        _stream.WriteByte(0x21);
+        _stream.WriteByte(0xF9);
+        _stream.WriteByte(0x04);
+        byte packed = (byte)((1 << 2) | (hasTransparency ? 1 : 0)); // Disposal 1 = leave previous
         _stream.WriteByte(packed);
         WriteUInt16((ushort)Math.Clamp(delayCs, 2, 65000));
         _stream.WriteByte(transparentIndex);
-        _stream.WriteByte(0x00); // Block terminator
+        _stream.WriteByte(0x00);
     }
 
-    private void WriteImageDescriptor(int x, int y, int w, int h, byte[] paletteRgb)
+    private void WriteImageDescriptor(int x, int y, int w, int h, byte[]? localPaletteRgb, int palBits)
     {
-        _stream.WriteByte(0x2C); // Image Separator
+        _stream.WriteByte(0x2C);
         WriteUInt16((ushort)x);
         WriteUInt16((ushort)y);
         WriteUInt16((ushort)w);
         WriteUInt16((ushort)h);
-        // Local color table flag (0x80) | table size = 7 (2^(7+1) = 256 colors)
-        _stream.WriteByte(0x87);
 
-        if (paletteRgb.Length == 256 * 3)
+        if (localPaletteRgb != null)
         {
-            _stream.Write(paletteRgb, 0, paletteRgb.Length);
+            int sizeField = Math.Clamp(palBits - 1, 0, 7);
+            _stream.WriteByte((byte)(0x80 | sizeField));
+            _stream.Write(localPaletteRgb, 0, localPaletteRgb.Length);
         }
         else
         {
-            byte[] padded = new byte[256 * 3];
-            Buffer.BlockCopy(paletteRgb, 0, padded, 0, Math.Min(paletteRgb.Length, padded.Length));
-            _stream.Write(padded, 0, padded.Length);
+            _stream.WriteByte(0x00); // Reuse Global Color Table (0 bytes overhead!)
         }
     }
 
@@ -262,9 +412,8 @@ public sealed class AnimatedGifEncoder : IDisposable
         int eoiCode = clearCode + 1;
         int nextCode = eoiCode + 1;
         int codeSize = minCodeSize + 1;
-        int maxCode = (1 << codeSize);
+        int maxCode = 1 << codeSize;
 
-        // Open-addressing hash table for (prefix << 8 | suffix) -> code
         const int tableSize = 5003;
         int[] hashKeys = new int[tableSize];
         short[] hashVals = new short[tableSize];
@@ -359,16 +508,27 @@ public sealed class AnimatedGifEncoder : IDisposable
             _stream.WriteByte((byte)blockLen);
             _stream.Write(blockBuf, 0, blockLen);
         }
-        _stream.WriteByte(0x00); // Sub-block terminator
+        _stream.WriteByte(0x00);
     }
 
-    private static byte MapColor(byte r, byte g, byte b, byte[] paletteRgb, short[] lut)
+    private static (int Size, int Bits) NextPowerOfTwo(int needed, int maxCap)
+    {
+        int size = 2;
+        int bits = 1;
+        while (size < needed && size < maxCap)
+        {
+            size <<= 1;
+            bits++;
+        }
+        return (Math.Min(size, 256), Math.Min(bits, 8));
+    }
+
+    private static byte MapColor(byte r, byte g, byte b, byte[] paletteRgb, int palCount, short[] lut)
     {
         int key = ((r >> 3) << 10) | ((g >> 3) << 5) | (b >> 3);
         short cached = lut[key];
         if (cached >= 0) return (byte)cached;
 
-        int palCount = paletteRgb.Length / 3;
         int bestIdx = 0;
         int bestDist = int.MaxValue;
         for (int i = 0, p = 0; i < palCount; i++, p += 3)
@@ -376,7 +536,7 @@ public sealed class AnimatedGifEncoder : IDisposable
             int dr = r - paletteRgb[p];
             int dg = g - paletteRgb[p + 1];
             int db = b - paletteRgb[p + 2];
-            int d = dr * dr * 3 + dg * dg * 4 + db * db * 2; // perceptual weighting
+            int d = dr * dr * 3 + dg * dg * 4 + db * db * 2;
             if (d < bestDist)
             {
                 bestDist = d;
@@ -391,12 +551,11 @@ public sealed class AnimatedGifEncoder : IDisposable
     private static byte[] BuildMedianCutPalette(
         byte[] bgra, int width, int height,
         int x0, int y0, int bw, int bh,
-        int maxColors, byte[]? prevBgra)
+        int maxColors, byte[]? prevRendered, int tol)
     {
-        // Collect sampled colors (stride adapts to keep sampling fast <= ~24k samples)
         long area = (long)bw * bh;
-        int step = Math.Max(1, (int)Math.Sqrt(area / 20000.0));
-        var samples = new List<uint>(Math.Min(25000, (int)Math.Max(16, area / (step * step))));
+        int step = Math.Max(1, (int)Math.Sqrt(area / 18000.0));
+        var samples = new List<uint>(Math.Min(22000, (int)Math.Max(16, area / (step * step))));
         var unique = new HashSet<uint>();
 
         for (int y = y0; y < y0 + bh; y += step)
@@ -408,7 +567,7 @@ public sealed class AnimatedGifEncoder : IDisposable
                 byte b = bgra[p];
                 byte g = bgra[p + 1];
                 byte r = bgra[p + 2];
-                if (prevBgra != null && b == prevBgra[p] && g == prevBgra[p + 1] && r == prevBgra[p + 2])
+                if (prevRendered != null && IsWithinTolerance(r, g, b, prevRendered[p + 2], prevRendered[p + 1], prevRendered[p], tol))
                     continue;
                 uint rgb = ((uint)r << 16) | ((uint)g << 8) | b;
                 samples.Add(rgb);
@@ -420,7 +579,6 @@ public sealed class AnimatedGifEncoder : IDisposable
         if (samples.Count == 0)
             return new byte[3];
 
-        // Exact palette if image has <= maxColors unique colors (crisp lossless UI screenshots!)
         if (unique.Count <= maxColors)
         {
             byte[] exact = new byte[unique.Count * 3];
@@ -434,7 +592,6 @@ public sealed class AnimatedGifEncoder : IDisposable
             return exact;
         }
 
-        // Median cut boxes
         var arr = samples.ToArray();
         var boxes = new List<ColorBox>(maxColors) { new(arr, 0, arr.Length) };
 
@@ -544,12 +701,24 @@ public sealed class AnimatedGifEncoder : IDisposable
         }
     }
 
-    private static bool FramesEqual(byte[] a, byte[] b, int length)
+    private static bool IsWithinTolerance(byte r1, byte g1, byte b1, byte r2, byte g2, byte b2, int tol)
     {
-        return a.AsSpan(0, length).SequenceEqual(b.AsSpan(0, length));
+        return Math.Abs(r1 - r2) <= tol && Math.Abs(g1 - g2) <= tol && Math.Abs(b1 - b2) <= tol;
     }
 
-    private static (int MinX, int MinY, int Width, int Height, long Changed) FindDirtyRect(byte[] prev, byte[] curr, int width, int height)
+    private static bool FramesWithinTolerance(byte[] a, byte[] b, int length, int tol)
+    {
+        if (tol <= 0) return a.AsSpan(0, length).SequenceEqual(b.AsSpan(0, length));
+        for (int i = 0; i < length; i += 4)
+        {
+            if (Math.Abs(a[i] - b[i]) > tol || Math.Abs(a[i + 1] - b[i + 1]) > tol || Math.Abs(a[i + 2] - b[i + 2]) > tol)
+                return false;
+        }
+        return true;
+    }
+
+    private static (int MinX, int MinY, int Width, int Height, long Changed) FindDirtyRect(
+        byte[] prevRendered, byte[] curr, int width, int height, int tol)
     {
         int minX = width, minY = height, maxX = -1, maxY = -1;
         long changed = 0;
@@ -562,7 +731,7 @@ public sealed class AnimatedGifEncoder : IDisposable
             for (int x = 0; x < width; x++)
             {
                 int p = row + x * 4;
-                if (curr[p] != prev[p] || curr[p + 1] != prev[p + 1] || curr[p + 2] != prev[p + 2])
+                if (!IsWithinTolerance(curr[p + 2], curr[p + 1], curr[p], prevRendered[p + 2], prevRendered[p + 1], prevRendered[p], tol))
                 {
                     if (x < minX) minX = x;
                     if (x > maxX) maxX = x;

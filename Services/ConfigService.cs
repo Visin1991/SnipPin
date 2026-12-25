@@ -66,6 +66,7 @@ public sealed class ConfigService
         cfg.VideoBitrateMbps = Math.Clamp(cfg.VideoBitrateMbps, 1, 25);
         cfg.GifFps = Math.Clamp(cfg.GifFps, 4, 24);
         cfg.GifMaxWidth = cfg.GifMaxWidth <= 0 ? 0 : Math.Clamp(cfg.GifMaxWidth, 240, 2560);
+        cfg.GifQuality = Math.Clamp(cfg.GifQuality, 0, 2);
         cfg.RecordCountdownSeconds = Math.Clamp(cfg.RecordCountdownSeconds, 0, 10);
         if (string.IsNullOrWhiteSpace(cfg.SaveDirectory))
             cfg.SaveDirectory = AppConfig.Default.SaveDirectory;

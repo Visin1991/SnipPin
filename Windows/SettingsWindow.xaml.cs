@@ -64,6 +64,7 @@ public partial class SettingsWindow : Window
 
         SelectComboByTag(CmbVideoFps, c.VideoFps.ToString());
         SelectComboByTag(CmbVideoBitrate, c.VideoBitrateMbps.ToString());
+        SelectComboByTag(CmbGifQuality, c.GifQuality.ToString());
         SelectComboByTag(CmbGifFps, c.GifFps.ToString());
         SelectComboByTag(CmbGifMaxWidth, c.GifMaxWidth.ToString());
         ChkRecordCursor.IsChecked = c.RecordCursor;
@@ -191,8 +192,9 @@ public partial class SettingsWindow : Window
 
             VideoFps = int.TryParse(GetSelectedTag(CmbVideoFps), out var vfps) ? vfps : 30,
             VideoBitrateMbps = int.TryParse(GetSelectedTag(CmbVideoBitrate), out var vbr) ? vbr : 5,
-            GifFps = int.TryParse(GetSelectedTag(CmbGifFps), out var gfps) ? gfps : 12,
-            GifMaxWidth = int.TryParse(GetSelectedTag(CmbGifMaxWidth), out var gmw) ? gmw : 0,
+            GifQuality = int.TryParse(GetSelectedTag(CmbGifQuality), out var gq) ? gq : 1,
+            GifFps = int.TryParse(GetSelectedTag(CmbGifFps), out var gfps) ? gfps : 10,
+            GifMaxWidth = int.TryParse(GetSelectedTag(CmbGifMaxWidth), out var gmw) ? gmw : 800,
             RecordCursor = ChkRecordCursor.IsChecked == true,
             CopyFileAfterRecord = ChkCopyFileAfterRecord.IsChecked == true,
             RecordCountdownSeconds = int.TryParse(GetSelectedTag(CmbRecordCountdown), out var rcd) ? rcd : 0,

@@ -38,6 +38,7 @@ public sealed class ScreenRecorderService : IDisposable
     private readonly int _targetFps;
     private readonly int _bitrateMbps;
     private readonly int _gifMaxWidth;
+    private readonly GifQualityPreset _gifQuality;
     private readonly bool _captureCursor;
 
     private readonly int _outWidth;
@@ -89,6 +90,7 @@ public sealed class ScreenRecorderService : IDisposable
         _captureCursor = config.RecordCursor;
         _bitrateMbps = Math.Clamp(config.VideoBitrateMbps, 1, 25);
         _gifMaxWidth = config.GifMaxWidth;
+        _gifQuality = (GifQualityPreset)Math.Clamp(config.GifQuality, 0, 2);
 
         // Ensure valid bounds; H.264 requires even width/height
         int w = Math.Max(4, screenRegion.Width);
@@ -330,7 +332,7 @@ public sealed class ScreenRecorderService : IDisposable
             }
             else
             {
-                using var gif = new AnimatedGifEncoder(_outputPath, _outWidth, _outHeight);
+                using var gif = new AnimatedGifEncoder(_outputPath, _outWidth, _outHeight, _gifQuality);
                 foreach (var frame in _frameQueue.GetConsumingEnumerable())
                 {
                     if (_cancelled) break;
