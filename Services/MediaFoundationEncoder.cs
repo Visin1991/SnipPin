@@ -5,8 +5,8 @@ namespace SnipPin.Services;
 
 /// <summary>
 /// Zero-dependency Windows Media Foundation H.264 MP4 encoder using IMFSinkWriter.
-/// Converts top-down BGRA32 frames to bottom-up RGB32 for universal compatibility across
-/// hardware (NVENC/QSV/AMF) and Microsoft inbox software H.264 MFTs.
+/// Writes top-down RGB32 (BGRA32) frames with positive MF_MT_DEFAULT_STRIDE, matching
+/// Media Foundation's standard top-down orientation contract across H.264 MFTs.
 /// </summary>
 public sealed class MediaFoundationEncoder : IDisposable
 {
@@ -33,7 +33,7 @@ public sealed class MediaFoundationEncoder : IDisposable
     private readonly int _width;
     private readonly int _height;
     private readonly int _stride;
-    private readonly byte[] _bottomUpBuffer;
+    private readonly byte[] _frameBuffer;
 
     private IMFSinkWriter? _writer;
     private uint _streamIndex;
@@ -51,7 +51,7 @@ public sealed class MediaFoundationEncoder : IDisposable
         _width = Math.Max(2, width & ~1);
         _height = Math.Max(2, height & ~1);
         _stride = _width * 4;
-        _bottomUpBuffer = new byte[_stride * _height];
+        _frameBuffer = new byte[_stride * _height];
 
         int hr = MFStartup(MF_VERSION, MFSTARTUP_FULL);
         if (hr < 0) Marshal.ThrowExceptionForHR(hr);
@@ -107,7 +107,7 @@ public sealed class MediaFoundationEncoder : IDisposable
             Marshal.ReleaseComObject(outType);
         }
 
-        // Input RGB32 (bottom-up BGRA)
+        // Input RGB32 (top-down BGRA with positive MF_MT_DEFAULT_STRIDE)
         hr = MFCreateMediaType(out var inType);
         if (hr < 0) Marshal.ThrowExceptionForHR(hr);
         try
@@ -139,17 +139,18 @@ public sealed class MediaFoundationEncoder : IDisposable
             return;
 
         int srcStride = srcWidth * 4;
-        int copyBytes = Math.Min(_stride, srcStride);
-        int copyRows = Math.Min(_height, srcHeight);
-
-        // Flip rows top-down -> bottom-up into reusable buffer
-        for (int y = 0; y < copyRows; y++)
+        int bufLen = _frameBuffer.Length;
+        bool exactMatch = srcStride == _stride && srcHeight == _height && topDownBgra.Length >= bufLen;
+        if (!exactMatch)
         {
-            int dstRow = (_height - 1 - y) * _stride;
-            Buffer.BlockCopy(topDownBgra, y * srcStride, _bottomUpBuffer, dstRow, copyBytes);
+            int copyBytes = Math.Min(_stride, srcStride);
+            int copyRows = Math.Min(_height, srcHeight);
+            Array.Clear(_frameBuffer, 0, bufLen);
+            // Keep top-down order (positive MF_MT_DEFAULT_STRIDE = top-down in Media Foundation)
+            for (int y = 0; y < copyRows; y++)
+                Buffer.BlockCopy(topDownBgra, y * srcStride, _frameBuffer, y * _stride, copyBytes);
         }
 
-        int bufLen = _bottomUpBuffer.Length;
         int hr = MFCreateMemoryBuffer((uint)bufLen, out var buffer);
         if (hr < 0) Marshal.ThrowExceptionForHR(hr);
 
@@ -160,7 +161,7 @@ public sealed class MediaFoundationEncoder : IDisposable
             bufObj.Lock(out IntPtr pData, out _, out _);
             try
             {
-                Marshal.Copy(_bottomUpBuffer, 0, pData, bufLen);
+                Marshal.Copy(exactMatch ? topDownBgra : _frameBuffer, 0, pData, bufLen);
             }
             finally
             {
