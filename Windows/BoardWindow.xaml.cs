@@ -55,6 +55,7 @@ public partial class BoardWindow : Window
     private Rect _resizeStartRect;
     private Point _resizeStartWorld;
     private bool _draggingVideoSlider;
+    private bool _updatingNoteBar;
     private enum EditorMode { Note, Caption, GroupTitle }
 
     private BoardItem? _editingNote;
@@ -545,22 +546,45 @@ public partial class BoardWindow : Window
                     Surface.SetSelection(new HashSet<string> { hit.Id });
                 }
 
-                // Prepare dragging selected unlocked items (groups carry all unlocked enclosed items together)
+                // Prepare dragging selected unlocked items:
+                // - Groups carry enclosed unlocked items
+                // - Parent cards carry their bound head-notes
+                // - Bound head-notes carry their parent card (hold Alt to reposition note independently)
                 var selectedUnlocked = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && !i.Locked).ToList();
                 if (selectedUnlocked.Count > 0)
                 {
                     _isDraggingItems = true;
                     _dragOrigins = new Dictionary<string, Point>();
+                    bool altFree = (Keyboard.Modifiers & ModifierKeys.Alt) != 0;
+
+                    void AddWithBindings(BoardItem target)
+                    {
+                        if (target.Locked) return;
+                        _dragOrigins[target.Id] = new Point(target.X, target.Y);
+
+                        // Carry bound head-notes whenever moving their parent
+                        foreach (var bn in _doc.Items.Where(n => n.Type == BoardItemType.Note && n.BoundParentId == target.Id && !n.Locked))
+                            _dragOrigins[bn.Id] = new Point(bn.X, bn.Y);
+
+                        // Carry parent card (and sibling bound notes) when moving a bound head-note (unless Alt held)
+                        if (!altFree && target.Type == BoardItemType.Note && !string.IsNullOrEmpty(target.BoundParentId))
+                        {
+                            var parent = _doc.Items.FirstOrDefault(p => p.Id == target.BoundParentId && !p.Locked);
+                            if (parent != null && !_dragOrigins.ContainsKey(parent.Id))
+                                AddWithBindings(parent);
+                        }
+                    }
+
                     foreach (var it in selectedUnlocked)
                     {
-                        _dragOrigins[it.Id] = new Point(it.X, it.Y);
+                        AddWithBindings(it);
                         if (it.Type == BoardItemType.Group)
                         {
                             var gb = it.GetWorldBounds();
                             foreach (var child in _doc.Items)
                             {
                                 if (child.Type != BoardItemType.Group && !child.Locked && gb.Contains(child.GetCenter()))
-                                    _dragOrigins[child.Id] = new Point(child.X, child.Y);
+                                    AddWithBindings(child);
                             }
                         }
                     }
@@ -603,8 +627,12 @@ public partial class BoardWindow : Window
         {
             double dx = worldPt.X - _resizeStartWorld.X;
             double dy = worldPt.Y - _resizeStartWorld.Y;
-            bool free = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
-            ApplyCornerResize(_resizeItem, _resizeCorner, _resizeStartRect, dx, dy, keepAspect: !free);
+            bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
+            // Notes & Groups resize freely on all 8 handles by default (Shift locks aspect ratio).
+            // Media cards keep aspect ratio by default (Shift stretches freely).
+            bool freeByDefault = _resizeItem.Type is BoardItemType.Note or BoardItemType.Group;
+            bool keepAspect = freeByDefault ? shift : !shift;
+            ApplyCornerResize(_resizeItem, _resizeCorner, _resizeStartRect, dx, dy, keepAspect);
             Surface.InvalidateVisual();
             return;
         }
@@ -643,6 +671,26 @@ public partial class BoardWindow : Window
             Surface.SetSelection(hits);
             return;
         }
+
+        // Update cursor when hovering resize handles of a single selected unlocked card
+        if (Surface.SelectedIds.Count == 1)
+        {
+            var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id));
+            if (sel != null && !sel.Locked)
+            {
+                int h = Surface.HitTestCornerHandle(sel, screenPt);
+                Cursor = h switch
+                {
+                    1 or 3 => System.Windows.Input.Cursors.SizeNWSE,
+                    2 or 4 => System.Windows.Input.Cursors.SizeNESW,
+                    5 or 7 => System.Windows.Input.Cursors.SizeNS,
+                    6 or 8 => System.Windows.Input.Cursors.SizeWE,
+                    _ => System.Windows.Input.Cursors.Arrow
+                };
+            }
+            else Cursor = System.Windows.Input.Cursors.Arrow;
+        }
+        else Cursor = System.Windows.Input.Cursors.Arrow;
 
         var hovered = Surface.HitTestItemOrCaption(screenPt);
         Surface.SetHovered(hovered?.Id);
@@ -697,31 +745,37 @@ public partial class BoardWindow : Window
         }
     }
 
-    private static void ApplyCornerResize(BoardItem item, int corner, Rect start, double dx, double dy, bool keepAspect)
+    private static void ApplyCornerResize(BoardItem item, int handle, Rect start, double dx, double dy, bool keepAspect)
     {
         double l = start.Left, t = start.Top, r = start.Right, b = start.Bottom;
-        switch (corner)
+        switch (handle)
         {
-            case 1: l += dx; t += dy; break;
-            case 2: r += dx; t += dy; break;
-            case 3: r += dx; b += dy; break;
-            case 4: l += dx; b += dy; break;
+            case 1: l += dx; t += dy; break; // TopLeft
+            case 2: r += dx; t += dy; break; // TopRight
+            case 3: r += dx; b += dy; break; // BottomRight
+            case 4: l += dx; b += dy; break; // BottomLeft
+            case 5: t += dy; break;          // Top
+            case 6: r += dx; break;          // Right
+            case 7: b += dy; break;          // Bottom
+            case 8: l += dx; break;          // Left
         }
 
-        double nw = Math.Max(32, r - l);
-        double nh = Math.Max(24, b - t);
+        double minW = item.Type == BoardItemType.Note ? 80 : 32;
+        double minH = item.Type == BoardItemType.Note ? 36 : 24;
+        double nw = Math.Max(minW, r - l);
+        double nh = Math.Max(minH, b - t);
 
-        if (keepAspect && start.Width > 0 && start.Height > 0)
+        if (keepAspect && handle <= 4 && start.Width > 0 && start.Height > 0)
         {
             double aspect = start.Width / start.Height;
             if (Math.Abs(nw - start.Width) >= Math.Abs(nh - start.Height))
-                nh = Math.Max(24, nw / aspect);
+                nh = Math.Max(minH, nw / aspect);
             else
-                nw = Math.Max(32, nh * aspect);
+                nw = Math.Max(minW, nh * aspect);
         }
 
-        item.X = corner is 1 or 4 ? start.Right - nw : start.Left;
-        item.Y = corner is 1 or 2 ? start.Bottom - nh : start.Top;
+        item.X = handle is 1 or 4 or 8 ? start.Right - nw : start.Left;
+        item.Y = handle is 1 or 2 or 5 ? start.Bottom - nh : start.Top;
         item.Width = nw;
         item.Height = nh;
     }
@@ -839,14 +893,75 @@ public partial class BoardWindow : Window
                     menu.Items.Add(Item("编辑便签内容", () => OpenNoteEditor(hit)));
                     menu.Items.Add(Item("复制便签文字", () => CopyNoteText(hit), "Ctrl+C"));
                     menu.Items.Add(Item("贴到桌面", () => PinItemToDesktop(hit, 0), "T"));
-                    menu.Items.Add(Item(hit.DarkTheme ? "切换亮色便签" : "切换深色便签", () => { hit.DarkTheme = !hit.DarkTheme; MarkDirty(); Surface.InvalidateVisual(); }));
+                    menu.Items.Add(new Separator());
+
+                    var sizeMenu = new MenuItem { Header = "字号大小" };
+                    foreach (double fs in new[] { 12.0, 14.0, 16.0, 20.0, 24.0, 32.0, 42.0, 56.0 })
+                    {
+                        double sz = fs;
+                        var mi = new MenuItem { Header = $"{(int)sz} px", IsCheckable = true, IsChecked = Math.Abs(hit.FontSize - sz) < 0.5 };
+                        mi.Click += (_, _) => SetNoteFontSize(hit, sz);
+                        sizeMenu.Items.Add(mi);
+                    }
+                    menu.Items.Add(sizeMenu);
+
+                    var tcMenu = new MenuItem { Header = "文字颜色" };
+                    foreach (var (cname, chex) in new[]
+                    {
+                        ("默认", ""), ("纯白", "#FFFFFF"), ("深灰", "#242830"),
+                        ("科技蓝", "#58A6FF"), ("琥珀黄", "#FFD452"), ("珊瑚红", "#FF6B6B"),
+                        ("翡翠绿", "#4CD97B"), ("紫罗兰", "#C08CFF")
+                    })
+                    {
+                        string hx = chex;
+                        var mi = new MenuItem
+                        {
+                            Header = cname,
+                            IsCheckable = true,
+                            IsChecked = string.Equals(hit.TextColorHex ?? "", hx, StringComparison.OrdinalIgnoreCase)
+                        };
+                        mi.Click += (_, _) => SetNoteTextColor(hit, hx);
+                        tcMenu.Items.Add(mi);
+                    }
+                    menu.Items.Add(tcMenu);
+
+                    menu.Items.Add(Item(hit.DarkTheme ? "切换亮色便签" : "切换深色便签", () => { PushUndo(); hit.DarkTheme = !hit.DarkTheme; MarkDirty(); UpdateNoteBar(); Surface.InvalidateVisual(); }));
+
+                    if (!string.IsNullOrEmpty(hit.BoundParentId))
+                    {
+                        var parent = _doc.Items.FirstOrDefault(p => p.Id == hit.BoundParentId);
+                        if (parent != null)
+                            menu.Items.Add(Item("选中绑定的素材", () => { Surface.SetSelection(new HashSet<string> { parent.Id }); UpdateVideoScrubber(); }));
+                        menu.Items.Add(Item("解除与素材绑定", () => UnbindNote(hit)));
+                    }
                     menu.Items.Add(new Separator());
                 }
                 else
                 {
                     if (hit.Type == BoardItemType.Color)
                         menu.Items.Add(Item("复制色值", () => CopyItemToClipboard(hit), "Ctrl+C"));
-                    menu.Items.Add(Item(string.IsNullOrWhiteSpace(hit.Caption) ? "添加文字描述..." : "编辑文字描述...", () => OpenCaptionEditor(hit), "F2"));
+
+                    var existingNotes = _doc.Items.Where(n => n.Type == BoardItemType.Note && n.BoundParentId == hit.Id).ToList();
+                    if (existingNotes.Count == 0)
+                    {
+                        menu.Items.Add(Item("创建头顶便签（绑定文字）", () => CreateHeadNoteFor(hit)));
+                    }
+                    else
+                    {
+                        menu.Items.Add(Item("编辑头顶便签...", () => OpenNoteEditor(existingNotes[0])));
+                        menu.Items.Add(Item("选中头顶便签", () => { Surface.SetSelection(new HashSet<string> { existingNotes[0].Id }); UpdateVideoScrubber(); }));
+                        menu.Items.Add(Item("解除头顶便签绑定", () =>
+                        {
+                            PushUndo();
+                            foreach (var bn in existingNotes) bn.BoundParentId = string.Empty;
+                            MarkDirty();
+                            UpdateNoteBar();
+                            Surface.InvalidateVisual();
+                            ShowToast("已解除便签绑定");
+                        }));
+                    }
+
+                    menu.Items.Add(Item(string.IsNullOrWhiteSpace(hit.Caption) ? "添加简短描述标签..." : "编辑简短描述标签...", () => OpenCaptionEditor(hit), "F2"));
                     if (!string.IsNullOrWhiteSpace(hit.Caption))
                     {
                         menu.Items.Add(Item("复制文字描述", () =>
@@ -1157,6 +1272,7 @@ public partial class BoardWindow : Window
             return;
 
         PushUndo();
+        var removedIds = new HashSet<string>(targets.Select(t => t.Id));
         foreach (var it in targets)
         {
             _media?.RemoveItem(it.Id);
@@ -1168,6 +1284,10 @@ public partial class BoardWindow : Window
                 try { if (File.Exists(full)) File.Delete(full); } catch { }
             }
         }
+        // Detach any surviving head-notes whose parent card was deleted
+        foreach (var note in _doc.Items.Where(n => n.Type == BoardItemType.Note && removedIds.Contains(n.BoundParentId)))
+            note.BoundParentId = string.Empty;
+
         Surface.SetSelection(new HashSet<string>());
         MarkDirty();
         UpdateStatusText();
@@ -1618,9 +1738,10 @@ public partial class BoardWindow : Window
         UpdateStatusText();
     }
 
-    // ─── Video Scrubber ───────────────────────────────────────────────────────
+    // ─── Video Scrubber & Note Quick Format Bar ──────────────────────────────
     private void UpdateVideoScrubber()
     {
+        UpdateNoteBar();
         if (Surface.SelectedIds.Count == 1)
         {
             var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id));
@@ -1641,6 +1762,148 @@ public partial class BoardWindow : Window
             }
         }
         VideoBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void UpdateNoteBar()
+    {
+        if (Surface.SelectedIds.Count == 1)
+        {
+            var sel = _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id));
+            if (sel?.Type == BoardItemType.Note)
+            {
+                NoteBar.Visibility = Visibility.Visible;
+                _updatingNoteBar = true;
+                try
+                {
+                    ComboBoxItem? match = null;
+                    double bestDiff = double.MaxValue;
+                    foreach (var obj in CmbNoteSize.Items)
+                    {
+                        if (obj is ComboBoxItem cbi && double.TryParse(cbi.Tag?.ToString(), out double sz))
+                        {
+                            double d = Math.Abs(sz - sel.FontSize);
+                            if (d < bestDiff) { bestDiff = d; match = cbi; }
+                        }
+                    }
+                    CmbNoteSize.SelectedItem = match;
+                    BtnNoteTheme.Content = sel.DarkTheme ? "暗底" : "亮底";
+                    BtnNoteUnbind.Visibility = !string.IsNullOrEmpty(sel.BoundParentId) && _doc.Items.Any(p => p.Id == sel.BoundParentId)
+                        ? Visibility.Visible
+                        : Visibility.Collapsed;
+                }
+                finally { _updatingNoteBar = false; }
+                return;
+            }
+        }
+        NoteBar.Visibility = Visibility.Collapsed;
+    }
+
+    private void CreateHeadNoteFor(BoardItem parent)
+    {
+        PushUndo();
+        double noteW = Math.Max(200, parent.Width);
+        double noteH = 74;
+        var rad = parent.Rotation * Math.PI / 180.0;
+        double aabbHH = Math.Abs(parent.Width * 0.5 * Math.Sin(rad)) + Math.Abs(parent.Height * 0.5 * Math.Cos(rad));
+        var center = parent.GetCenter();
+        double topY = center.Y - aabbHH;
+
+        var note = new BoardItem
+        {
+            Type = BoardItemType.Note,
+            BoundParentId = parent.Id,
+            X = center.X - noteW * 0.5,
+            Y = topY - noteH - 12,
+            Width = noteW,
+            Height = noteH,
+            FontSize = 15,
+            DarkTheme = !ColorHelper.IsLightColor(ColorHelper.ParseHexOrDefault(_doc.Camera.BackgroundHex, Color.FromRgb(35, 37, 42))),
+            Text = string.Empty,
+            ZIndex = BoardStorageService.NextZIndex(_doc)
+        };
+        _doc.Items.Add(note);
+        Surface.SetSelection(new HashSet<string> { note.Id });
+        MarkDirty();
+        UpdateStatusText();
+        UpdateVideoScrubber();
+        Surface.InvalidateVisual();
+        OpenNoteEditor(note);
+    }
+
+    private void SetNoteFontSize(BoardItem note, double size)
+    {
+        PushUndo();
+        note.FontSize = Math.Clamp(size, 10, 72);
+        MarkDirty();
+        UpdateNoteBar();
+        Surface.InvalidateVisual();
+    }
+
+    private void SetNoteTextColor(BoardItem note, string hex)
+    {
+        PushUndo();
+        note.TextColorHex = hex;
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+
+    private void UnbindNote(BoardItem note)
+    {
+        PushUndo();
+        note.BoundParentId = string.Empty;
+        MarkDirty();
+        UpdateNoteBar();
+        Surface.InvalidateVisual();
+        ShowToast("已解除与素材的绑定");
+    }
+
+    private BoardItem? GetSelectedSingleNote() =>
+        Surface.SelectedIds.Count == 1
+            ? _doc.Items.FirstOrDefault(i => Surface.SelectedIds.Contains(i.Id) && i.Type == BoardItemType.Note)
+            : null;
+
+    private void NoteFontDec_Click(object sender, RoutedEventArgs e)
+    {
+        var n = GetSelectedSingleNote();
+        if (n != null) SetNoteFontSize(n, Math.Max(10, n.FontSize - 2));
+    }
+
+    private void NoteFontInc_Click(object sender, RoutedEventArgs e)
+    {
+        var n = GetSelectedSingleNote();
+        if (n != null) SetNoteFontSize(n, Math.Min(72, n.FontSize + 2));
+    }
+
+    private void NoteFontCombo_Changed(object sender, SelectionChangedEventArgs e)
+    {
+        if (_updatingNoteBar) return;
+        var n = GetSelectedSingleNote();
+        if (n != null && CmbNoteSize.SelectedItem is ComboBoxItem cbi && double.TryParse(cbi.Tag?.ToString(), out double sz))
+            SetNoteFontSize(n, sz);
+    }
+
+    private void NoteColorSwatch_Click(object sender, RoutedEventArgs e)
+    {
+        var n = GetSelectedSingleNote();
+        if (n != null && sender is FrameworkElement fe)
+            SetNoteTextColor(n, fe.Tag as string ?? string.Empty);
+    }
+
+    private void NoteThemeToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var n = GetSelectedSingleNote();
+        if (n == null) return;
+        PushUndo();
+        n.DarkTheme = !n.DarkTheme;
+        MarkDirty();
+        UpdateNoteBar();
+        Surface.InvalidateVisual();
+    }
+
+    private void NoteUnbind_Click(object sender, RoutedEventArgs e)
+    {
+        var n = GetSelectedSingleNote();
+        if (n != null) UnbindNote(n);
     }
 
     private void VidPlayPause_Click(object sender, RoutedEventArgs e)

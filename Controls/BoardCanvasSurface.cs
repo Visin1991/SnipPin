@@ -122,20 +122,36 @@ public sealed class BoardCanvasSurface : FrameworkElement
         _groupHeaderScreenRects.TryGetValue(item.Id, out var hdrRect) && hdrRect.Contains(screenPt);
 
     /// <summary>
-    /// Hit-tests the 4 corner resize handles of a single selected unlocked item (in screen-pixel tolerance).
-    /// Returns: 0=None, 1=TopLeft, 2=TopRight, 3=BottomRight, 4=BottomLeft.
+    /// Hit-tests resize handles of a single selected unlocked item (in screen-pixel tolerance).
+    /// Returns: 0=None, 1=TopLeft, 2=TopRight, 3=BottomRight, 4=BottomLeft, 5=Top, 6=Right, 7=Bottom, 8=Left.
+    /// Notes and Groups expose all 8 handles for free horizontal/vertical stretching.
     /// </summary>
     public int HitTestCornerHandle(BoardItem item, Point screenPt, double radiusPx = 9.0)
     {
         if (item.Locked) return 0;
-        var corners = GetScreenCorners(item);
-        for (int i = 0; i < 4; i++)
+        var handles = GetScreenResizeHandles(item);
+        for (int i = 0; i < handles.Length; i++)
         {
-            if (Math.Abs(screenPt.X - corners[i].X) <= radiusPx &&
-                Math.Abs(screenPt.Y - corners[i].Y) <= radiusPx)
+            if (Math.Abs(screenPt.X - handles[i].X) <= radiusPx &&
+                Math.Abs(screenPt.Y - handles[i].Y) <= radiusPx)
                 return i + 1;
         }
         return 0;
+    }
+
+    public Point[] GetScreenResizeHandles(BoardItem item)
+    {
+        var c = GetScreenCorners(item);
+        if (item.Type is not (BoardItemType.Note or BoardItemType.Group))
+            return c;
+        return new[]
+        {
+            c[0], c[1], c[2], c[3],
+            new Point((c[0].X + c[1].X) * 0.5, (c[0].Y + c[1].Y) * 0.5), // 5=Top
+            new Point((c[1].X + c[2].X) * 0.5, (c[1].Y + c[2].Y) * 0.5), // 6=Right
+            new Point((c[2].X + c[3].X) * 0.5, (c[2].Y + c[3].Y) * 0.5), // 7=Bottom
+            new Point((c[3].X + c[0].X) * 0.5, (c[3].Y + c[0].Y) * 0.5)  // 8=Left
+        };
     }
 
     public Point[] GetScreenCorners(BoardItem item)
@@ -227,6 +243,9 @@ public sealed class BoardCanvasSurface : FrameworkElement
             DrawGroupFrame(dc, group, lightCanvas, _selectedIds.Contains(group.Id), _hoveredId == group.Id, zoom);
         }
 
+        // Pass 1.5: Draw subtle binding connectors between head-notes and their parent cards
+        DrawBindingConnectors(dc, lightCanvas);
+
         // Pass 2: Draw regular items ordered by ZIndex
         foreach (var item in _doc.Items.Where(i => i.Type != BoardItemType.Group).OrderBy(i => i.ZIndex))
         {
@@ -269,8 +288,17 @@ public sealed class BoardCanvasSurface : FrameworkElement
 
                 if (showHandles && !item.Locked)
                 {
-                    foreach (var cp in corners)
-                        dc.DrawRoundedRectangle(handleFill, handlePen, new Rect(cp.X - 4.5, cp.Y - 4.5, 9, 9), 1.5, 1.5);
+                    var handles = GetScreenResizeHandles(item);
+                    for (int hi = 0; hi < handles.Length; hi++)
+                    {
+                        var hp = handles[hi];
+                        if (hi < 4)
+                            dc.DrawRoundedRectangle(handleFill, handlePen, new Rect(hp.X - 4.5, hp.Y - 4.5, 9, 9), 1.5, 1.5);
+                        else if (hi is 4 or 6) // Top / Bottom horizontal edge grip
+                            dc.DrawRoundedRectangle(handleFill, handlePen, new Rect(hp.X - 7, hp.Y - 3, 14, 6), 2.5, 2.5);
+                        else // Right / Left vertical edge grip
+                            dc.DrawRoundedRectangle(handleFill, handlePen, new Rect(hp.X - 3, hp.Y - 7, 6, 14), 2.5, 2.5);
+                    }
                 }
             }
         }
@@ -402,13 +430,19 @@ public sealed class BoardCanvasSurface : FrameworkElement
         DrawCenteredText(dc, $"素材缺失\n{name}\n(右键重定位)", Math.Clamp(13 / zoom, 9, 22), Color.FromRgb(255, 186, 178), r);
     }
 
-    private static void DrawNoteCard(DrawingContext dc, BoardItem item, Rect r)
+    private void DrawNoteCard(DrawingContext dc, BoardItem item, Rect r)
     {
         var bg = item.DarkTheme ? Color.FromRgb(36, 39, 48) : Color.FromRgb(255, 250, 220);
-        var fg = item.DarkTheme ? Color.FromRgb(235, 240, 248) : Color.FromRgb(36, 40, 48);
-        var border = item.DarkTheme ? Color.FromRgb(74, 82, 98) : Color.FromRgb(226, 212, 152);
+        var defaultFg = item.DarkTheme ? Color.FromRgb(235, 240, 248) : Color.FromRgb(36, 40, 48);
+        var fg = !string.IsNullOrWhiteSpace(item.TextColorHex)
+            ? ColorHelper.ParseHexOrDefault(item.TextColorHex, defaultFg)
+            : defaultFg;
+        bool isBound = !string.IsNullOrEmpty(item.BoundParentId) && _doc.Items.Any(i => i.Id == item.BoundParentId);
+        var border = isBound
+            ? Color.FromArgb(190, 58, 141, 255)
+            : (item.DarkTheme ? Color.FromRgb(74, 82, 98) : Color.FromRgb(226, 212, 152));
         var bgBrush = new SolidColorBrush(bg);
-        var borderPen = new Pen(new SolidColorBrush(border), 1.5);
+        var borderPen = new Pen(new SolidColorBrush(border), isBound ? 1.5 : 1.5);
         bgBrush.Freeze(); borderPen.Freeze();
         dc.DrawRoundedRectangle(bgBrush, borderPen, r, 6, 6);
 
@@ -418,7 +452,7 @@ public sealed class BoardCanvasSurface : FrameworkElement
             CultureInfo.CurrentUICulture,
             FlowDirection.LeftToRight,
             new Typeface("Microsoft YaHei UI"),
-            Math.Clamp(item.FontSize, 10, 64),
+            Math.Clamp(item.FontSize, 10, 72),
             new SolidColorBrush(fg),
             1.0)
         {
@@ -427,6 +461,40 @@ public sealed class BoardCanvasSurface : FrameworkElement
             Trimming = TextTrimming.CharacterEllipsis
         };
         dc.DrawText(ft, new Point(r.X + 12, r.Y + 10));
+
+        if (isBound)
+        {
+            var dotBrush = new SolidColorBrush(Color.FromRgb(58, 141, 255));
+            dotBrush.Freeze();
+            dc.DrawEllipse(dotBrush, null, new Point(r.Right - 10, r.Top + 10), 3.4, 3.4);
+        }
+    }
+
+    private void DrawBindingConnectors(DrawingContext dc, bool lightCanvas)
+    {
+        foreach (var note in _doc.Items)
+        {
+            if (note.Type != BoardItemType.Note || string.IsNullOrEmpty(note.BoundParentId)) continue;
+            var parent = _doc.Items.FirstOrDefault(i => i.Id == note.BoundParentId);
+            if (parent == null) continue;
+
+            var pCorners = GetScreenCorners(parent);
+            double pMinY = pCorners.Min(c => c.Y);
+            double pMidX = (pCorners.Min(c => c.X) + pCorners.Max(c => c.X)) * 0.5;
+            var nTop = WorldToScreen(new Point(note.X + note.Width * 0.5, note.Y + note.Height));
+
+            bool active = _selectedIds.Contains(note.Id) || _selectedIds.Contains(parent.Id);
+            var lineColor = active
+                ? Color.FromArgb(220, 58, 141, 255)
+                : (lightCanvas ? Color.FromArgb(115, 42, 120, 220) : Color.FromArgb(125, 88, 166, 255));
+            var pen = new Pen(new SolidColorBrush(lineColor), active ? 2.0 : 1.4) { DashStyle = DashStyles.Dash };
+            var dot = new SolidColorBrush(lineColor);
+            pen.Freeze(); dot.Freeze();
+
+            dc.DrawLine(pen, nTop, new Point(pMidX, pMinY));
+            dc.DrawEllipse(dot, null, nTop, 3.0, 3.0);
+            dc.DrawEllipse(dot, null, new Point(pMidX, pMinY), 3.0, 3.0);
+        }
     }
 
     private static void DrawColorCard(DrawingContext dc, BoardItem item, Rect r)

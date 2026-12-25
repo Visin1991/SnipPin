@@ -53,6 +53,33 @@
             </Setter>
         </Style>
 
+        <!-- Circular/rounded swatch button inside NoteBar -->
+        <Style x:Key="NoteSwatchBtn" TargetType="Button">
+            <Setter Property="Width" Value="18"/>
+            <Setter Property="Height" Value="18"/>
+            <Setter Property="Margin" Value="2.5,0"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Width="16" Height="16" CornerRadius="8"
+                                Background="{TemplateBinding Background}"
+                                BorderBrush="#AAFFFFFF" BorderThickness="1"/>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Width" Value="18"/>
+                                <Setter TargetName="Bd" Property="Height" Value="18"/>
+                                <Setter TargetName="Bd" Property="CornerRadius" Value="9"/>
+                                <Setter TargetName="Bd" Property="BorderBrush" Value="White"/>
+                                <Setter TargetName="Bd" Property="BorderThickness" Value="1.8"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Title bar window caption buttons (Min / Max / Close) -->
         <Style x:Key="CaptionBtn" TargetType="Button">
             <Setter Property="Width" Value="44"/>
@@ -440,6 +467,47 @@
                         <TextBlock x:Name="TxtVidTime" Text="00:00 / 00:00" Foreground="#DCE4F0" FontFamily="Consolas" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
                         <Button x:Name="BtnVidSpeed" Height="24" Padding="7,0" Background="#22FFFFFF" Foreground="#DCE4F0" BorderThickness="0"
                                 Content="1.0×" FontFamily="Consolas" FontSize="11" Cursor="Hand" Click="VidSpeed_Click" ToolTip="切换播放倍速"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Selected Note Quick Format Bar -->
+                <Border x:Name="NoteBar"
+                        Visibility="Collapsed"
+                        Background="#EE151820"
+                        BorderBrush="#40FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="8,5"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,0,18">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button Style="{StaticResource BarBtn}" Width="26" Height="24" Padding="0" Content="A-" Click="NoteFontDec_Click" ToolTip="减小字号"/>
+                        <ComboBox x:Name="CmbNoteSize" Width="62" Height="24" Margin="3,0" FontSize="11.5" VerticalContentAlignment="Center"
+                                  SelectionChanged="NoteFontCombo_Changed" ToolTip="快捷字号">
+                            <ComboBoxItem Content="12px" Tag="12"/>
+                            <ComboBoxItem Content="14px" Tag="14"/>
+                            <ComboBoxItem Content="16px" Tag="16"/>
+                            <ComboBoxItem Content="20px" Tag="20"/>
+                            <ComboBoxItem Content="24px" Tag="24"/>
+                            <ComboBoxItem Content="32px" Tag="32"/>
+                            <ComboBoxItem Content="42px" Tag="42"/>
+                            <ComboBoxItem Content="56px" Tag="56"/>
+                        </ComboBox>
+                        <Button Style="{StaticResource BarBtn}" Width="26" Height="24" Padding="0" Content="A+" Click="NoteFontInc_Click" ToolTip="增大字号"/>
+                        <Rectangle Width="1" Height="16" Fill="#30FFFFFF" Margin="7,0"/>
+                        <StackPanel x:Name="NoteColorSwatches" Orientation="Horizontal" VerticalAlignment="Center">
+                            <Button Style="{StaticResource NoteSwatchBtn}" Background="#EBF0F8" Tag="" Click="NoteColorSwatch_Click" ToolTip="默认文字色"/>
+                            <Button Style="{StaticResource NoteSwatchBtn}" Background="#58A6FF" Tag="#58A6FF" Click="NoteColorSwatch_Click" ToolTip="科技蓝"/>
+                            <Button Style="{StaticResource NoteSwatchBtn}" Background="#FFD452" Tag="#FFD452" Click="NoteColorSwatch_Click" ToolTip="琥珀黄"/>
+                            <Button Style="{StaticResource NoteSwatchBtn}" Background="#FF6B6B" Tag="#FF6B6B" Click="NoteColorSwatch_Click" ToolTip="珊瑚红"/>
+                            <Button Style="{StaticResource NoteSwatchBtn}" Background="#4CD97B" Tag="#4CD97B" Click="NoteColorSwatch_Click" ToolTip="翡翠绿"/>
+                            <Button Style="{StaticResource NoteSwatchBtn}" Background="#C08CFF" Tag="#C08CFF" Click="NoteColorSwatch_Click" ToolTip="紫罗兰"/>
+                            <Button Style="{StaticResource NoteSwatchBtn}" Background="#242830" Tag="#242830" Click="NoteColorSwatch_Click" ToolTip="深灰"/>
+                        </StackPanel>
+                        <Rectangle Width="1" Height="16" Fill="#30FFFFFF" Margin="7,0"/>
+                        <Button x:Name="BtnNoteTheme" Style="{StaticResource BarBtn}" Height="24" Padding="8,0" Content="亮/暗" Click="NoteThemeToggle_Click" ToolTip="切换亮色 / 深色便签底色"/>
+                        <Button x:Name="BtnNoteUnbind" Visibility="Collapsed" Style="{StaticResource BarBtn}" Height="24" Padding="8,0" Content="解绑" Click="NoteUnbind_Click" ToolTip="解除与下方素材的绑定"/>
                     </StackPanel>
                 </Border>
 

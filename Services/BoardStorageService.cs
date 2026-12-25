@@ -343,23 +343,40 @@ public static class BoardStorageService
     {
         if (items.Count == 0) return;
 
+        // Track bound head-notes so they travel with their parent and reserve vertical space above it
+        var boundByParent = items
+            .Where(i => i.Type == BoardItemType.Note && !string.IsNullOrEmpty(i.BoundParentId))
+            .GroupBy(i => i.BoundParentId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+        var boundIds = new HashSet<string>(boundByParent.Values.SelectMany(l => l.Select(n => n.Id)));
+        var packable = items.Where(i => !boundIds.Contains(i.Id)).ToList();
+        if (packable.Count == 0) return;
+
+        double TopPad(BoardItem item)
+        {
+            if (boundByParent.TryGetValue(item.Id, out var notes) && notes.Count > 0)
+                return notes.Max(n => n.Height + 10.0);
+            return item.Type is not (BoardItemType.Note or BoardItemType.Group) && !string.IsNullOrWhiteSpace(item.Caption) ? 28.0 : 0.0;
+        }
+
         // Calculate target row width from total area for a pleasing ~16:10 board aspect ratio
         double totalArea = 0;
         double maxW = 0;
-        foreach (var it in items)
+        foreach (var it in packable)
         {
-            totalArea += Math.Max(64, it.Width + gap) * Math.Max(64, it.Height + gap);
+            double tp = TopPad(it);
+            totalArea += Math.Max(64, it.Width + gap) * Math.Max(64, it.Height + tp + gap);
             if (it.Width > maxW) maxW = it.Width;
         }
         double targetRowW = Math.Max(maxW + gap, Math.Sqrt(totalArea * 1.55));
 
-        // Sort tallest-first for compact shelves, reserving extra vertical space for items with captions
-        var ordered = items.OrderByDescending(i => i.Height + CaptionPad(i)).ToList();
+        // Sort tallest-first for compact shelves, reserving extra vertical space for captions / bound head-notes
+        var ordered = packable.OrderByDescending(i => i.Height + TopPad(i)).ToList();
         double curX = 0, curY = 0, rowH = 0;
 
         foreach (var it in ordered)
         {
-            double cap = CaptionPad(it);
+            double cap = TopPad(it);
             if (curX > 0 && curX + it.Width > targetRowW)
             {
                 curX = 0;
@@ -368,15 +385,21 @@ public static class BoardStorageService
             }
             if (!it.Locked)
             {
+                double dx = curX - it.X;
+                double dy = (curY + cap) - it.Y;
                 it.X = curX;
                 it.Y = curY + cap;
+                if (boundByParent.TryGetValue(it.Id, out var notes))
+                {
+                    foreach (var n in notes)
+                    {
+                        if (!n.Locked) { n.X += dx; n.Y += dy; }
+                    }
+                }
             }
             curX += it.Width + gap;
             if (it.Height + cap > rowH) rowH = it.Height + cap;
         }
-
-        static double CaptionPad(BoardItem item) =>
-            item.Type is not (BoardItemType.Note or BoardItemType.Group) && !string.IsNullOrWhiteSpace(item.Caption) ? 28.0 : 0.0;
     }
 
     public static void AlignItems(IList<BoardItem> items, string mode)

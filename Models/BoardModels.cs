@@ -50,9 +50,11 @@ public sealed class BoardItem
     public bool Locked { get; set; }
     public bool Grayscale { get; set; }
 
-    // Note / Color / Caption fields
+    // Note / Color / Caption / Binding fields
     public string Caption { get; set; } = string.Empty; // Optional upright text label bound above the card
     public string Text { get; set; } = string.Empty;
+    public string TextColorHex { get; set; } = string.Empty; // Optional custom text color for Note cards
+    public string BoundParentId { get; set; } = string.Empty; // Optional parent card Id for head-notes bound above media
     public string ColorHex { get; set; } = "#FFFDF0";
     public double FontSize { get; set; } = 16.0;
     public bool DarkTheme { get; set; } = false;
@@ -112,6 +114,8 @@ public sealed class BoardItem
         Grayscale = Grayscale,
         Caption = Caption,
         Text = Text,
+        TextColorHex = TextColorHex,
+        BoundParentId = BoundParentId,
         ColorHex = ColorHex,
         FontSize = FontSize,
         DarkTheme = DarkTheme,
