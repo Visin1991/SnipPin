@@ -582,6 +582,7 @@ public partial class SnipOverlayWindow : Window
                     _dragStartRect = _selection;
                     _dragStartX = _cursorRelX;
                     _dragStartY = _cursorRelY;
+                    AnnotationLayer.Visibility = Visibility.Collapsed;
                     HideToolbars();
                     CaptureMouse();
                     return;
@@ -599,6 +600,7 @@ public partial class SnipOverlayWindow : Window
         _dragStartY = _cursorRelY;
         _isDraggingSelection = true;
         HoverRect.Visibility = Visibility.Collapsed;
+        AnnotationLayer.Visibility = Visibility.Collapsed;
         HideToolbars();
         CaptureMouse();
     }
@@ -622,6 +624,7 @@ public partial class SnipOverlayWindow : Window
             _activeHandle = ResizeHandle.None;
             ReleaseMouseCapture();
             SyncAnnotationBaseImage();
+            ApplySelectionVisuals();
             ShowToolbars();
             UpdateMagnifier();
             return;
@@ -634,22 +637,29 @@ public partial class SnipOverlayWindow : Window
 
             int dx = Math.Abs(_cursorRelX - _dragStartX);
             int dy = Math.Abs(_cursorRelY - _dragStartY);
+            bool selectionChanged = false;
             if (dx < 4 && dy < 4 && !_hoverRect.IsEmpty)
             {
                 // Single-click auto-detected window
                 _selection = _hoverRect;
                 _hasSelection = true;
+                selectionChanged = true;
             }
             else if (dx >= 4 && dy >= 4)
             {
                 _selection = PixelRect.FromTwoPoints(_dragStartX, _dragStartY, _cursorRelX, _cursorRelY);
                 _hasSelection = true;
+                selectionChanged = true;
             }
 
             if (_hasSelection)
             {
                 HoverRect.Visibility = Visibility.Collapsed;
-                SyncAnnotationBaseImage();
+                if (selectionChanged)
+                {
+                    AnnotationLayer.Clear();
+                    SyncAnnotationBaseImage();
+                }
                 ApplySelectionVisuals();
                 MagnifierPanel.Visibility = Visibility.Collapsed;
 
@@ -1054,7 +1064,7 @@ public partial class SnipOverlayWindow : Window
         AnnotationLayer.Width = _selection.Width;
         AnnotationLayer.Height = _selection.Height;
         AnnotationLayer.Clip = new RectangleGeometry(new Rect(0, 0, _selection.Width, _selection.Height));
-        AnnotationLayer.Visibility = Visibility.Visible;
+        AnnotationLayer.Visibility = (_isDraggingSelection || _isResizing) ? Visibility.Collapsed : Visibility.Visible;
 
         PositionHandles();
         HandlesCanvas.Visibility = Visibility.Visible;

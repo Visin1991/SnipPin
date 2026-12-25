@@ -3,15 +3,27 @@
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         xmlns:controls="clr-namespace:SnipPin.Controls"
         Title="SnipPin 参考画布"
+        Icon="pack://application:,,,/Assets/icon.ico"
         Width="1220" Height="780"
-        MinWidth="680" MinHeight="420"
+        MinWidth="520" MinHeight="380"
         WindowStartupLocation="CenterScreen"
+        WindowStyle="None"
+        ResizeMode="CanResize"
         Background="#23252A"
         FontFamily="Microsoft YaHei UI"
         AllowDrop="True"
         UseLayoutRounding="True">
 
+    <WindowChrome.WindowChrome>
+        <WindowChrome CaptionHeight="32"
+                      ResizeBorderThickness="6"
+                      CornerRadius="0"
+                      GlassFrameThickness="0"
+                      UseAeroCaptionButtons="False"/>
+    </WindowChrome.WindowChrome>
+
     <Window.Resources>
+        <!-- Compact dark action button (used in Note editor overlay) -->
         <Style x:Key="BarBtn" TargetType="Button">
             <Setter Property="Height" Value="28"/>
             <Setter Property="Padding" Value="10,0"/>
@@ -41,28 +53,212 @@
             </Setter>
         </Style>
 
-        <Style x:Key="BarToggle" TargetType="ToggleButton">
-            <Setter Property="Height" Value="28"/>
-            <Setter Property="Padding" Value="10,0"/>
-            <Setter Property="Margin" Value="2,0"/>
-            <Setter Property="Background" Value="#1EFFFFFF"/>
-            <Setter Property="Foreground" Value="#E6ECF5"/>
+        <!-- Title bar window caption buttons (Min / Max / Close) -->
+        <Style x:Key="CaptionBtn" TargetType="Button">
+            <Setter Property="Width" Value="44"/>
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Background" Value="Transparent"/>
+            <Setter Property="Foreground" Value="#C8D2E2"/>
             <Setter Property="BorderThickness" Value="0"/>
-            <Setter Property="FontSize" Value="12"/>
-            <Setter Property="Cursor" Value="Hand"/>
             <Setter Property="Focusable" Value="False"/>
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
             <Setter Property="Template">
                 <Setter.Value>
-                    <ControlTemplate TargetType="ToggleButton">
-                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
                             <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         </Border>
                         <ControlTemplate.Triggers>
                             <Trigger Property="IsMouseOver" Value="True">
-                                <Setter TargetName="Bd" Property="Background" Value="#34FFFFFF"/>
+                                <Setter TargetName="Bd" Property="Background" Value="#22FFFFFF"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#36FFFFFF"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <Style x:Key="CloseCaptionBtn" TargetType="Button" BasedOn="{StaticResource CaptionBtn}">
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Button">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#E81123"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsPressed" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#C40F1E"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Menu separator -->
+        <Style x:Key="{x:Static MenuItem.SeparatorStyleKey}" TargetType="Separator">
+            <Setter Property="Height" Value="1"/>
+            <Setter Property="Margin" Value="8,4"/>
+            <Setter Property="Background" Value="#26FFFFFF"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="Separator">
+                        <Rectangle Height="1" Fill="{TemplateBinding Background}" Margin="{TemplateBinding Margin}"/>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dark ContextMenu -->
+        <Style TargetType="ContextMenu">
+            <Setter Property="SnapsToDevicePixels" Value="True"/>
+            <Setter Property="OverridesDefaultStyle" Value="True"/>
+            <Setter Property="HasDropShadow" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ContextMenu">
+                        <Border Background="#1D2028" BorderBrush="#3A3F4D" BorderThickness="1"
+                                CornerRadius="6" Padding="3" Margin="0,0,8,8">
+                            <Border.Effect>
+                                <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.48" Color="Black"/>
+                            </Border.Effect>
+                            <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                        </Border>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Dark submenu MenuItem (also applies to ContextMenu items) -->
+        <Style TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#E2E8F4"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Height" Value="26"/>
+            <Setter Property="Padding" Value="4,0,8,0"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Grid>
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="4" SnapsToDevicePixels="True">
+                                <Grid Margin="{TemplateBinding Padding}">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="22"/>
+                                        <ColumnDefinition Width="*" MinWidth="112"/>
+                                        <ColumnDefinition Width="Auto"/>
+                                        <ColumnDefinition Width="16"/>
+                                    </Grid.ColumnDefinitions>
+                                    <Path x:Name="CheckGlyph" Grid.Column="0"
+                                          Data="M 1,5 L 4,8 L 9.5,2"
+                                          Stroke="#E8F0FF" StrokeThickness="1.6"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          Width="10" Height="10" Stretch="Uniform"
+                                          HorizontalAlignment="Center" VerticalAlignment="Center"
+                                          Visibility="Collapsed"/>
+                                    <ContentPresenter Grid.Column="1" ContentSource="Header"
+                                                      RecognizesAccessKey="True"
+                                                      VerticalAlignment="Center" Margin="2,0,0,0"/>
+                                    <TextBlock x:Name="GestureText" Grid.Column="2"
+                                               Text="{TemplateBinding InputGestureText}"
+                                               Foreground="#8893A9" FontSize="11"
+                                               VerticalAlignment="Center" Margin="18,0,4,0"/>
+                                    <Path x:Name="SubArrow" Grid.Column="3"
+                                          Data="M 0,0 L 4,4 L 0,8"
+                                          Stroke="#9EA8BC" StrokeThickness="1.4"
+                                          StrokeStartLineCap="Round" StrokeEndLineCap="Round" StrokeLineJoin="Round"
+                                          Width="5" Height="8" Stretch="Uniform"
+                                          HorizontalAlignment="Right" VerticalAlignment="Center"
+                                          Visibility="Collapsed"/>
+                                </Grid>
+                            </Border>
+
+                            <Popup x:Name="PART_Popup"
+                                   AllowsTransparency="True"
+                                   Focusable="False"
+                                   IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
+                                   Placement="Right"
+                                   HorizontalOffset="-2"
+                                   VerticalOffset="-4"
+                                   PopupAnimation="None">
+                                <Border Background="#1D2028" BorderBrush="#3A3F4D" BorderThickness="1"
+                                        CornerRadius="6" Padding="3" Margin="0,0,8,8">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.48" Color="Black"/>
+                                    </Border.Effect>
+                                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="Role" Value="SubmenuHeader">
+                                <Setter TargetName="SubArrow" Property="Visibility" Value="Visible"/>
                             </Trigger>
                             <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="CheckGlyph" Property="Visibility" Value="Visible"/>
+                            </Trigger>
+                            <Trigger Property="IsHighlighted" Value="True">
                                 <Setter TargetName="Bd" Property="Background" Value="#2A8CFF"/>
+                                <Setter Property="Foreground" Value="White"/>
+                                <Setter TargetName="GestureText" Property="Foreground" Value="#DCEBFF"/>
+                                <Setter TargetName="SubArrow" Property="Stroke" Value="White"/>
+                                <Setter TargetName="CheckGlyph" Property="Stroke" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsEnabled" Value="False">
+                                <Setter Property="Opacity" Value="0.42"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
+        <!-- Classic top-level menu bar header inside integrated title bar -->
+        <Style x:Key="TopMenuItem" TargetType="MenuItem">
+            <Setter Property="Foreground" Value="#CBD4E6"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Margin" Value="1,0"/>
+            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="WindowChrome.IsHitTestVisibleInChrome" Value="True"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="MenuItem">
+                        <Grid>
+                            <Border x:Name="Bd" Background="Transparent" CornerRadius="4" Padding="{TemplateBinding Padding}">
+                                <ContentPresenter ContentSource="Header" RecognizesAccessKey="True"
+                                                  HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                            </Border>
+                            <Popup x:Name="PART_Popup"
+                                   AllowsTransparency="True"
+                                   Focusable="False"
+                                   IsOpen="{Binding IsSubmenuOpen, RelativeSource={RelativeSource TemplatedParent}}"
+                                   Placement="Bottom"
+                                   VerticalOffset="2"
+                                   PopupAnimation="None">
+                                <Border Background="#1D2028" BorderBrush="#3A3F4D" BorderThickness="1"
+                                        CornerRadius="6" Padding="3" Margin="0,0,8,8">
+                                    <Border.Effect>
+                                        <DropShadowEffect BlurRadius="14" ShadowDepth="3" Opacity="0.48" Color="Black"/>
+                                    </Border.Effect>
+                                    <StackPanel IsItemsHost="True" KeyboardNavigation.DirectionalNavigation="Cycle"/>
+                                </Border>
+                            </Popup>
+                        </Grid>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsHighlighted" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#22FFFFFF"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                            <Trigger Property="IsSubmenuOpen" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2DFFFFFF"/>
                                 <Setter Property="Foreground" Value="White"/>
                             </Trigger>
                         </ControlTemplate.Triggers>
@@ -72,124 +268,210 @@
         </Style>
     </Window.Resources>
 
-    <Grid>
-        <Grid.RowDefinitions>
-            <RowDefinition Height="42"/>
-            <RowDefinition Height="*"/>
-        </Grid.RowDefinitions>
+    <Border x:Name="RootBorder" BorderBrush="#333845" BorderThickness="1" Background="#23252A">
+        <Grid>
+            <Grid.RowDefinitions>
+                <RowDefinition Height="32"/>
+                <RowDefinition Height="*"/>
+            </Grid.RowDefinitions>
 
-        <!-- Minimalist Top Header Bar (compact so buttons never clip on narrower windows) -->
-        <Border Grid.Row="0" Background="#F0181A20" BorderBrush="#26FFFFFF" BorderThickness="0,0,0,1" Padding="8,0">
-            <DockPanel LastChildFill="True">
-                <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="+ 素材" Click="ImportFiles_Click" ToolTip="导入图片、GIF 或 MP4 视频"/>
-                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="+ 便签" Click="AddNote_Click"/>
-                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="排列" Click="AutoPack_Click" ToolTip="按紧凑瀑布流自动排列全部未锁定素材"/>
-                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="适配" Click="FitAll_Click" ToolTip="适配全部内容到视口 (F)"/>
-                    <Rectangle Width="1" Height="16" Fill="#2EFFFFFF" Margin="5,0"/>
-                    <ToggleButton x:Name="BtnTopmost" Style="{StaticResource BarToggle}" Padding="8,0" Content="置顶" Click="Topmost_Click" ToolTip="始终保持画布窗口在最前"/>
-                    <ToggleButton x:Name="BtnClickThrough" Style="{StaticResource BarToggle}" Padding="8,0" Content="穿透" Click="ClickThrough_Click" ToolTip="开启鼠标穿透（按全局 Ctrl+Shift+X 或托盘恢复）"/>
-                    <Rectangle Width="1" Height="16" Fill="#2EFFFFFF" Margin="5,0"/>
-                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="另存为" Click="SaveAsFolder_Click" ToolTip="将当前整个画布与素材另存为新工程文件夹"/>
-                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="ZIP" Click="ExportZip_Click" ToolTip="打包工程清单与全部素材为分享用 ZIP"/>
-                    <Button Style="{StaticResource BarBtn}" Padding="8,0" Content="目录" Click="OpenFolder_Click" ToolTip="在资源管理器中打开当前工程文件夹"/>
-                </StackPanel>
-
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,8,0">
-                    <Button x:Name="BtnProjectMenu" Style="{StaticResource BarBtn}" Padding="9,0" Content="工程 ▾" Click="ProjectMenu_Click" ToolTip="打开/新建/另存为工程、最近工程"/>
-                    <Rectangle Width="1" Height="16" Fill="#2EFFFFFF" Margin="6,0"/>
-                    <TextBlock x:Name="TxtProjectName" Text="未打开工程" Foreground="#F0F4FA" FontWeight="SemiBold" FontSize="12.5" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="180"/>
-                    <TextBlock x:Name="TxtStatus" Text="" Foreground="#8E99B0" FontSize="11.5" Margin="8,1,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
-                </StackPanel>
-            </DockPanel>
-        </Border>
-
-        <!-- Infinite Canvas Viewport -->
-        <Grid x:Name="ViewportGrid" Grid.Row="1" ClipToBounds="True">
-            <controls:BoardCanvasSurface x:Name="Surface"
-                                         HorizontalAlignment="Stretch"
-                                         VerticalAlignment="Stretch"
-                                         Focusable="True"/>
-
-            <!-- Empty state prompt -->
-            <Border x:Name="EmptyHint"
-                    Visibility="Collapsed"
-                    Background="#9914161B"
-                    BorderBrush="#33FFFFFF"
-                    BorderThickness="1"
-                    CornerRadius="10"
-                    Padding="28,20"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center"
-                    IsHitTestVisible="False">
-                <StackPanel HorizontalAlignment="Center">
-                    <TextBlock Text="拖入图片 / GIF / MP4 到这里" Foreground="#E6ECF5" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
-                    <TextBlock Text="或按 Ctrl+V 粘贴剪贴板 · 中键/右键拖拽平移 · 滚轮缩放 · G 灰度查看 · F 适配全部"
-                               Foreground="#9FAAC0" FontSize="12" Margin="0,8,0,0" HorizontalAlignment="Center"/>
-                </StackPanel>
-            </Border>
-
-            <!-- Selected Video Scrubber Overlay -->
-            <Border x:Name="VideoBar"
-                    Visibility="Collapsed"
-                    Background="#E8151820"
-                    BorderBrush="#40FFFFFF"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="10,5"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Bottom"
-                    Margin="0,0,0,18">
-                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                    <Button x:Name="BtnVidPlay" Width="28" Height="24" Background="#2A8CFF" Foreground="White" BorderThickness="0"
-                            Content="❚❚" FontSize="10" Cursor="Hand" Click="VidPlayPause_Click"/>
-                    <Slider x:Name="VidSlider" Width="220" Margin="10,0" Minimum="0" Maximum="1" VerticalAlignment="Center"
-                            PreviewMouseLeftButtonDown="VidSlider_DragStart"
-                            PreviewMouseLeftButtonUp="VidSlider_DragEnd"
-                            ValueChanged="VidSlider_ValueChanged"/>
-                    <TextBlock x:Name="TxtVidTime" Text="00:00 / 00:00" Foreground="#DCE4F0" FontFamily="Consolas" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
-                    <Button x:Name="BtnVidSpeed" Height="24" Padding="7,0" Background="#22FFFFFF" Foreground="#DCE4F0" BorderThickness="0"
-                            Content="1.0×" FontFamily="Consolas" FontSize="11" Cursor="Hand" Click="VidSpeed_Click" ToolTip="切换播放倍速"/>
-                </StackPanel>
-            </Border>
-
-            <!-- Inline Note Editor -->
-            <Border x:Name="NoteEditorOverlay"
-                    Visibility="Collapsed"
-                    Width="360"
-                    Background="#F51C2029"
-                    BorderBrush="#552A8CFF"
-                    BorderThickness="1"
-                    CornerRadius="8"
-                    Padding="12"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Center">
-                <StackPanel>
-                    <TextBlock Text="编辑文字便签（Ctrl+Enter 完成）" Foreground="#C8D2E6" FontSize="12" Margin="0,0,0,8"/>
-                    <TextBox x:Name="TxtNoteInput" Height="110" AcceptsReturn="True" TextWrapping="Wrap"
-                             Background="#262B36" Foreground="#F0F4FA" BorderBrush="#40FFFFFF" Padding="8,6" FontSize="13"
-                             KeyDown="NoteInput_KeyDown"/>
-                    <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
-                        <Button Style="{StaticResource BarBtn}" Content="取消" Click="NoteCancel_Click"/>
-                        <Button Style="{StaticResource BarBtn}" Background="#2A8CFF" Content="保存" Click="NoteSave_Click" Margin="6,0,0,0"/>
+            <!-- Unified Slim Dark Title Bar with Classic Folded Menu Bar -->
+            <Border Grid.Row="0" Background="#17191F" BorderBrush="#22FFFFFF" BorderThickness="0,0,0,1">
+                <DockPanel LastChildFill="True">
+                    <!-- Right: Window Caption Controls -->
+                    <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Stretch">
+                        <Button x:Name="BtnMin" Style="{StaticResource CaptionBtn}" Click="BtnMin_Click" ToolTip="最小化">
+                            <Path Data="M 0,0 L 10,0" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.1"/>
+                        </Button>
+                        <Button x:Name="BtnMax" Style="{StaticResource CaptionBtn}" Click="BtnMax_Click" ToolTip="最大化">
+                            <Grid Width="10" Height="10">
+                                <Rectangle x:Name="MaxGlyph" Width="10" Height="10"
+                                           Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.1"/>
+                                <Path x:Name="RestoreGlyph" Visibility="Collapsed"
+                                      Data="M 2,2 L 2,0 L 10,0 L 10,8 L 8,8 M 0,2 L 8,2 L 8,10 L 0,10 Z"
+                                      Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.1"/>
+                            </Grid>
+                        </Button>
+                        <Button x:Name="BtnClose" Style="{StaticResource CloseCaptionBtn}" Click="BtnClose_Click" ToolTip="关闭">
+                            <Path Data="M 0,0 L 10,10 M 10,0 L 0,10" Stroke="{Binding Foreground, RelativeSource={RelativeSource AncestorType=Button}}" StrokeThickness="1.15"/>
+                        </Button>
                     </StackPanel>
-                </StackPanel>
+
+                    <!-- Left: Icon + Classic Folded Menus -->
+                    <StackPanel DockPanel.Dock="Left" Orientation="Horizontal" VerticalAlignment="Center" Margin="9,0,0,0">
+                        <Image Source="pack://application:,,,/Assets/icon.ico" Width="15" Height="15" Margin="0,0,7,0"
+                               RenderOptions.BitmapScalingMode="HighQuality" IsHitTestVisible="False"/>
+                        <Menu Background="Transparent" VerticalAlignment="Center" Focusable="False">
+                            <MenuItem x:Name="MiFile" Style="{StaticResource TopMenuItem}" Header="文件" SubmenuOpened="FileMenu_SubmenuOpened">
+                                <MenuItem Header="打开 / 新建工程文件夹..." InputGestureText="Ctrl+O" Click="MenuOpenProject_Click"/>
+                                <MenuItem Header="另存为新工程文件夹..." InputGestureText="Ctrl+Shift+S" Click="SaveAsFolder_Click"/>
+                                <MenuItem Header="保存工程" InputGestureText="Ctrl+S" Click="MenuSave_Click"/>
+                                <Separator/>
+                                <MenuItem Header="导入图片 / GIF / 视频..." InputGestureText="Ctrl+I" Click="ImportFiles_Click"/>
+                                <MenuItem Header="新建文字便签" Click="AddNote_Click"/>
+                                <MenuItem Header="粘贴剪贴板" InputGestureText="Ctrl+V" Click="MenuPaste_Click"/>
+                                <Separator/>
+                                <MenuItem Header="打包导出 ZIP..." Click="ExportZip_Click"/>
+                                <MenuItem Header="刷新目录检测新增素材" InputGestureText="F5" Click="MenuRefresh_Click"/>
+                                <MenuItem Header="打开当前工程目录" Click="OpenFolder_Click"/>
+                                <Separator/>
+                                <MenuItem x:Name="MiRecentProjects" Header="最近打开的工程"/>
+                            </MenuItem>
+
+                            <MenuItem x:Name="MiEdit" Style="{StaticResource TopMenuItem}" Header="编辑" SubmenuOpened="EditMenu_SubmenuOpened">
+                                <MenuItem x:Name="MiUndo" Header="撤销" InputGestureText="Ctrl+Z" Click="MenuUndo_Click"/>
+                                <MenuItem x:Name="MiRedo" Header="重做" InputGestureText="Ctrl+Y" Click="MenuRedo_Click"/>
+                                <MenuItem Header="全选" InputGestureText="Ctrl+A" Click="MenuSelectAll_Click"/>
+                                <Separator/>
+                                <MenuItem Header="自动排列素材" Click="AutoPack_Click"/>
+                                <MenuItem x:Name="MiAlign" Header="对齐选中项">
+                                    <MenuItem Header="左对齐" Tag="Left" Click="MenuAlign_Click"/>
+                                    <MenuItem Header="右对齐" Tag="Right" Click="MenuAlign_Click"/>
+                                    <MenuItem Header="顶对齐" Tag="Top" Click="MenuAlign_Click"/>
+                                    <MenuItem Header="底对齐" Tag="Bottom" Click="MenuAlign_Click"/>
+                                    <MenuItem Header="水平居中" Tag="CenterX" Click="MenuAlign_Click"/>
+                                    <MenuItem Header="垂直居中" Tag="CenterY" Click="MenuAlign_Click"/>
+                                </MenuItem>
+                                <Separator/>
+                                <MenuItem x:Name="MiGray" Header="灰度查看" InputGestureText="G" Click="MenuGray_Click"/>
+                                <MenuItem x:Name="MiFlipH" Header="水平翻转" InputGestureText="H" Click="MenuFlipH_Click"/>
+                                <MenuItem x:Name="MiFlipV" Header="垂直翻转" InputGestureText="V" Click="MenuFlipV_Click"/>
+                                <MenuItem x:Name="MiRotL" Header="向左旋转 90°" InputGestureText="[" Click="MenuRotL_Click"/>
+                                <MenuItem x:Name="MiRotR" Header="向右旋转 90°" InputGestureText="]" Click="MenuRotR_Click"/>
+                                <MenuItem x:Name="MiLock" Header="锁定 / 解锁位置" InputGestureText="L" Click="MenuLock_Click"/>
+                                <Separator/>
+                                <MenuItem x:Name="MiRemove" Header="从画布移除" InputGestureText="Delete" Click="MenuRemove_Click"/>
+                            </MenuItem>
+
+                            <MenuItem x:Name="MiView" Style="{StaticResource TopMenuItem}" Header="视图" SubmenuOpened="ViewMenu_SubmenuOpened">
+                                <MenuItem Header="适配全部内容" InputGestureText="F" Click="FitAll_Click"/>
+                                <MenuItem x:Name="MiFitSel" Header="适配选中项" Click="MenuFitSel_Click"/>
+                                <MenuItem Header="重置缩放 (100%)" Click="MenuResetZoom_Click"/>
+                                <Separator/>
+                                <MenuItem x:Name="MiShowGrid" Header="显示背景网格点" IsCheckable="True" Click="MenuToggleGrid_Click"/>
+                                <MenuItem x:Name="MiBgColor" Header="画布背景色">
+                                    <MenuItem x:Name="MiBgDark" Header="深灰（PureRef 默认）" IsCheckable="True" Tag="#23252A" Click="MenuBgColor_Click"/>
+                                    <MenuItem x:Name="MiBgBlack" Header="纯黑" IsCheckable="True" Tag="#141518" Click="MenuBgColor_Click"/>
+                                    <MenuItem x:Name="MiBgMid" Header="中性灰" IsCheckable="True" Tag="#3E424B" Click="MenuBgColor_Click"/>
+                                    <MenuItem x:Name="MiBgLight" Header="浅灰" IsCheckable="True" Tag="#E6EAF2" Click="MenuBgColor_Click"/>
+                                </MenuItem>
+                            </MenuItem>
+
+                            <MenuItem x:Name="MiWindow" Style="{StaticResource TopMenuItem}" Header="窗口" SubmenuOpened="WindowMenu_SubmenuOpened">
+                                <MenuItem x:Name="MiTopmost" Header="始终置顶" IsCheckable="True" Click="Topmost_Click"/>
+                                <MenuItem x:Name="MiClickThrough" Header="鼠标穿透 (Ctrl+Shift+X 恢复)" IsCheckable="True" Click="ClickThrough_Click"/>
+                            </MenuItem>
+                        </Menu>
+                    </StackPanel>
+
+                    <!-- Center (draggable title bar area): Project Name + Status -->
+                    <Grid VerticalAlignment="Center" Margin="8,0,12,0" IsHitTestVisible="False">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="Auto"/>
+                            <ColumnDefinition Width="*"/>
+                            <ColumnDefinition Width="Auto"/>
+                        </Grid.ColumnDefinitions>
+                        <Rectangle Grid.Column="0" Width="1" Height="13" Fill="#2AFFFFFF" Margin="0,0,10,0"/>
+                        <TextBlock Grid.Column="1" x:Name="TxtProjectName" Text="未打开工程" Foreground="#E4EAF5" FontWeight="SemiBold"
+                                   FontSize="12" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220"/>
+                        <TextBlock Grid.Column="2" x:Name="TxtStatus" Text="" Foreground="#8691A8" FontSize="11.5"
+                                   Margin="9,0.5,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis"/>
+                        <Border Grid.Column="3" x:Name="BadgeTopmost" Visibility="Collapsed" Background="#282A8CFF" BorderBrush="#662A8CFF"
+                                BorderThickness="1" CornerRadius="3" Padding="5,0" Margin="8,0,0,0" VerticalAlignment="Center">
+                            <TextBlock Text="置顶" Foreground="#88C6FF" FontSize="10"/>
+                        </Border>
+                    </Grid>
+                </DockPanel>
             </Border>
 
-            <!-- Transient Toast -->
-            <Border x:Name="ToastBorder"
-                    Visibility="Collapsed"
-                    Background="#E814171F"
-                    BorderBrush="#502A8CFF"
-                    BorderThickness="1"
-                    CornerRadius="14"
-                    Padding="14,5"
-                    HorizontalAlignment="Center"
-                    VerticalAlignment="Top"
-                    Margin="0,12,0,0"
-                    IsHitTestVisible="False">
-                <TextBlock x:Name="ToastText" Foreground="White" FontSize="12"/>
-            </Border>
+            <!-- Infinite Canvas Viewport -->
+            <Grid x:Name="ViewportGrid" Grid.Row="1" ClipToBounds="True">
+                <controls:BoardCanvasSurface x:Name="Surface"
+                                             HorizontalAlignment="Stretch"
+                                             VerticalAlignment="Stretch"
+                                             Focusable="True"/>
+
+                <!-- Empty state prompt -->
+                <Border x:Name="EmptyHint"
+                        Visibility="Collapsed"
+                        Background="#9914161B"
+                        BorderBrush="#33FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="10"
+                        Padding="28,20"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center"
+                        IsHitTestVisible="False">
+                    <StackPanel HorizontalAlignment="Center">
+                        <TextBlock Text="拖入图片 / GIF / MP4 到这里" Foreground="#E6ECF5" FontSize="16" FontWeight="SemiBold" HorizontalAlignment="Center"/>
+                        <TextBlock Text="或按 Ctrl+V 粘贴剪贴板 · 中键/右键拖拽平移 · 滚轮缩放 · G 灰度查看 · F 适配全部"
+                                   Foreground="#9FAAC0" FontSize="12" Margin="0,8,0,0" HorizontalAlignment="Center"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Selected Video Scrubber Overlay -->
+                <Border x:Name="VideoBar"
+                        Visibility="Collapsed"
+                        Background="#E8151820"
+                        BorderBrush="#40FFFFFF"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="10,5"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Bottom"
+                        Margin="0,0,0,18">
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <Button x:Name="BtnVidPlay" Width="28" Height="24" Background="#2A8CFF" Foreground="White" BorderThickness="0"
+                                Content="❚❚" FontSize="10" Cursor="Hand" Click="VidPlayPause_Click"/>
+                        <Slider x:Name="VidSlider" Width="220" Margin="10,0" Minimum="0" Maximum="1" VerticalAlignment="Center"
+                                PreviewMouseLeftButtonDown="VidSlider_DragStart"
+                                PreviewMouseLeftButtonUp="VidSlider_DragEnd"
+                                ValueChanged="VidSlider_ValueChanged"/>
+                        <TextBlock x:Name="TxtVidTime" Text="00:00 / 00:00" Foreground="#DCE4F0" FontFamily="Consolas" FontSize="11.5" VerticalAlignment="Center" Margin="0,0,10,0"/>
+                        <Button x:Name="BtnVidSpeed" Height="24" Padding="7,0" Background="#22FFFFFF" Foreground="#DCE4F0" BorderThickness="0"
+                                Content="1.0×" FontFamily="Consolas" FontSize="11" Cursor="Hand" Click="VidSpeed_Click" ToolTip="切换播放倍速"/>
+                    </StackPanel>
+                </Border>
+
+                <!-- Inline Note Editor -->
+                <Border x:Name="NoteEditorOverlay"
+                        Visibility="Collapsed"
+                        Width="360"
+                        Background="#F51C2029"
+                        BorderBrush="#552A8CFF"
+                        BorderThickness="1"
+                        CornerRadius="8"
+                        Padding="12"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Center">
+                    <StackPanel>
+                        <TextBlock Text="编辑文字便签（Ctrl+Enter 完成）" Foreground="#C8D2E6" FontSize="12" Margin="0,0,0,8"/>
+                        <TextBox x:Name="TxtNoteInput" Height="110" AcceptsReturn="True" TextWrapping="Wrap"
+                                 Background="#262B36" Foreground="#F0F4FA" BorderBrush="#40FFFFFF" Padding="8,6" FontSize="13"
+                                 KeyDown="NoteInput_KeyDown"/>
+                        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,10,0,0">
+                            <Button Style="{StaticResource BarBtn}" Content="取消" Click="NoteCancel_Click"/>
+                            <Button Style="{StaticResource BarBtn}" Background="#2A8CFF" Content="保存" Click="NoteSave_Click" Margin="6,0,0,0"/>
+                        </StackPanel>
+                    </StackPanel>
+                </Border>
+
+                <!-- Transient Toast -->
+                <Border x:Name="ToastBorder"
+                        Visibility="Collapsed"
+                        Background="#E814171F"
+                        BorderBrush="#502A8CFF"
+                        BorderThickness="1"
+                        CornerRadius="14"
+                        Padding="14,5"
+                        HorizontalAlignment="Center"
+                        VerticalAlignment="Top"
+                        Margin="0,12,0,0"
+                        IsHitTestVisible="False">
+                    <TextBlock x:Name="ToastText" Foreground="White" FontSize="12"/>
+                </Border>
+            </Grid>
         </Grid>
-    </Grid>
+    </Border>
 </Window>

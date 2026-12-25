@@ -88,9 +88,21 @@ public partial class BoardWindow : Window
             ToastBorder.Visibility = Visibility.Collapsed;
         };
 
-        SourceInitialized += (_, _) => _hwnd = new WindowInteropHelper(this).Handle;
+        SourceInitialized += (_, _) =>
+        {
+            _hwnd = new WindowInteropHelper(this).Handle;
+            HwndSource.FromHwnd(_hwnd)?.AddHook(WndProc);
+            try
+            {
+                int cornerPref = Win32.DWMWCP_ROUND;
+                Win32.DwmSetWindowAttribute(_hwnd, Win32.DWMWA_WINDOW_CORNER_PREFERENCE, ref cornerPref, sizeof(int));
+            }
+            catch { }
+        };
+        StateChanged += (_, _) => UpdateWindowChromeState();
         Loaded += (_, _) =>
         {
+            UpdateWindowChromeState();
             LoadProject(initialProjectDir);
             Surface.Focus();
             _videoUiTimer.Start();
@@ -230,12 +242,57 @@ public partial class BoardWindow : Window
     public void SetClickThrough(bool enable)
     {
         _isClickThrough = enable;
-        BtnClickThrough.IsChecked = enable;
+        MiClickThrough.IsChecked = enable;
         if (_hwnd != IntPtr.Zero)
             Win32.SetClickThrough(_hwnd, enable);
+        UpdateStatusText();
         if (enable)
             App.CurrentApp.TrayService.ShowTip("画布鼠标穿透已开启", "按全局 Ctrl+Shift+X 或右键托盘图标恢复");
     }
+
+    private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
+    {
+        if (msg == Win32.WM_GETMINMAXINFO)
+        {
+            var mmi = System.Runtime.InteropServices.Marshal.PtrToStructure<Win32.MINMAXINFO>(lParam);
+            var monitor = Win32.MonitorFromWindow(hwnd, Win32.MONITOR_DEFAULTTONEAREST);
+            if (monitor != IntPtr.Zero)
+            {
+                var info = new Win32.MONITORINFO
+                {
+                    cbSize = System.Runtime.InteropServices.Marshal.SizeOf<Win32.MONITORINFO>()
+                };
+                if (Win32.GetMonitorInfo(monitor, ref info))
+                {
+                    var rcWork = info.rcWork;
+                    var rcMonitor = info.rcMonitor;
+                    mmi.ptMaxPosition.X = Math.Abs(rcWork.Left - rcMonitor.Left);
+                    mmi.ptMaxPosition.Y = Math.Abs(rcWork.Top - rcMonitor.Top);
+                    mmi.ptMaxSize.X = Math.Abs(rcWork.Right - rcWork.Left);
+                    mmi.ptMaxSize.Y = Math.Abs(rcWork.Bottom - rcWork.Top);
+                    System.Runtime.InteropServices.Marshal.StructureToPtr(mmi, lParam, true);
+                    handled = true;
+                }
+            }
+        }
+        return IntPtr.Zero;
+    }
+
+    private void UpdateWindowChromeState()
+    {
+        bool maximized = WindowState == WindowState.Maximized;
+        RootBorder.BorderThickness = new Thickness(maximized ? 0 : 1);
+        MaxGlyph.Visibility = maximized ? Visibility.Collapsed : Visibility.Visible;
+        RestoreGlyph.Visibility = maximized ? Visibility.Visible : Visibility.Collapsed;
+        BtnMax.ToolTip = maximized ? "向下还原" : "最大化";
+    }
+
+    private void BtnMin_Click(object sender, RoutedEventArgs e) => WindowState = WindowState.Minimized;
+
+    private void BtnMax_Click(object sender, RoutedEventArgs e) =>
+        WindowState = WindowState == WindowState.Maximized ? WindowState.Normal : WindowState.Maximized;
+
+    private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
 
     private void StartFolderWatcher(string dir)
     {
@@ -368,7 +425,9 @@ public partial class BoardWindow : Window
     {
         int missing = _doc.Items.Count(i => i.Missing);
         string missStr = missing > 0 ? $" · {missing} 缺失" : "";
-        TxtStatus.Text = $"{_doc.Items.Count} 项素材{missStr} · {(int)Math.Round(_doc.Camera.Zoom * 100)}%";
+        string thruStr = _isClickThrough ? " · 穿透" : "";
+        TxtStatus.Text = $"{_doc.Items.Count} 项素材{missStr} · {(int)Math.Round(_doc.Camera.Zoom * 100)}%{thruStr}";
+        BadgeTopmost.Visibility = Topmost ? Visibility.Visible : Visibility.Collapsed;
         EmptyHint.Visibility = _doc.Items.Count == 0 ? Visibility.Visible : Visibility.Collapsed;
     }
 
@@ -647,8 +706,13 @@ public partial class BoardWindow : Window
         if (NoteEditorOverlay.Visibility == Visibility.Visible) return;
 
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
+        bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
 
+        if (ctrl && key == Key.O) { e.Handled = true; OpenProjectInteractive(); return; }
+        if (ctrl && shift && key == Key.S) { e.Handled = true; SaveAsNewFolderInteractive(); return; }
+        if (ctrl && key == Key.I) { e.Handled = true; ImportFiles_Click(this, new RoutedEventArgs()); return; }
+        if (key == Key.F5) { e.Handled = true; SyncFolderChanges(); return; }
         if (ctrl && key == Key.V) { e.Handled = true; PasteFromClipboard(); return; }
         if (ctrl && key == Key.S) { e.Handled = true; SaveNow(); ShowToast("已保存工程"); return; }
         if (ctrl && key == Key.Z) { e.Handled = true; Undo(); return; }
@@ -1224,38 +1288,105 @@ public partial class BoardWindow : Window
         }
     }
 
-    // ─── Header Buttons ───────────────────────────────────────────────────────
-    private void ProjectMenu_Click(object sender, RoutedEventArgs e)
+    // ─── Classic Title Bar Menus ──────────────────────────────────────────────
+    private void FileMenu_SubmenuOpened(object sender, RoutedEventArgs e)
     {
-        var menu = new ContextMenu();
-        MenuItem Item(string header, Action action)
-        {
-            var mi = new MenuItem { Header = header };
-            mi.Click += (_, _) => action();
-            return mi;
-        }
-
-        menu.Items.Add(Item("打开 / 新建工程文件夹...", OpenProjectInteractive));
-        menu.Items.Add(Item("将当前画布另存为新文件夹...", SaveAsNewFolderInteractive));
-        menu.Items.Add(Item("打包导出 ZIP...", () => ExportZip_Click(sender, e)));
-        menu.Items.Add(Item("刷新目录检测新增素材", SyncFolderChanges));
-        menu.Items.Add(Item("打开当前工程目录", () => { if (Directory.Exists(_projectDir)) Process.Start("explorer.exe", _projectDir); }));
-
+        if (!ReferenceEquals(e.OriginalSource, MiFile)) return;
+        MiRecentProjects.Items.Clear();
         var list = _configService.Config.RecentBoardFolders.Where(Directory.Exists).ToList();
-        if (list.Count > 0)
+        MiRecentProjects.IsEnabled = list.Count > 0;
+        foreach (string dir in list)
         {
-            menu.Items.Add(new Separator());
-            var recent = new MenuItem { Header = "最近打开的工程" };
-            foreach (string dir in list)
-            {
-                string d = dir;
-                recent.Items.Add(Item($"{new DirectoryInfo(d).Name}  —  {d}", () => LoadProject(d)));
-            }
-            menu.Items.Add(recent);
+            string d = dir;
+            var mi = new MenuItem { Header = $"{new DirectoryInfo(d).Name}  —  {d}" };
+            mi.Click += (_, _) => LoadProject(d);
+            MiRecentProjects.Items.Add(mi);
         }
+    }
 
-        menu.PlacementTarget = BtnProjectMenu;
-        menu.IsOpen = true;
+    private void EditMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, MiEdit)) return;
+        int selCount = Surface.SelectedIds.Count;
+        bool hasSel = selCount > 0;
+        MiUndo.IsEnabled = _undoStack.Count > 0;
+        MiRedo.IsEnabled = _redoStack.Count > 0;
+        MiAlign.IsEnabled = selCount >= 2;
+        MiGray.IsEnabled = hasSel;
+        MiFlipH.IsEnabled = hasSel;
+        MiFlipV.IsEnabled = hasSel;
+        MiRotL.IsEnabled = hasSel;
+        MiRotR.IsEnabled = hasSel;
+        MiLock.IsEnabled = hasSel;
+        MiRemove.IsEnabled = hasSel;
+    }
+
+    private void ViewMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, MiView)) return;
+        MiFitSel.IsEnabled = Surface.SelectedIds.Count > 0;
+        MiShowGrid.IsChecked = _doc.Camera.ShowGrid;
+        string bg = (_doc.Camera.BackgroundHex ?? "#23252A").ToUpperInvariant();
+        MiBgDark.IsChecked = bg == "#23252A";
+        MiBgBlack.IsChecked = bg == "#141518";
+        MiBgMid.IsChecked = bg == "#3E424B";
+        MiBgLight.IsChecked = bg == "#E6EAF2";
+    }
+
+    private void WindowMenu_SubmenuOpened(object sender, RoutedEventArgs e)
+    {
+        if (!ReferenceEquals(e.OriginalSource, MiWindow)) return;
+        MiTopmost.IsChecked = Topmost;
+        MiClickThrough.IsChecked = _isClickThrough;
+    }
+
+    private void MenuOpenProject_Click(object sender, RoutedEventArgs e) => OpenProjectInteractive();
+    private void MenuSave_Click(object sender, RoutedEventArgs e) { SaveNow(); ShowToast("已保存工程"); }
+    private void MenuPaste_Click(object sender, RoutedEventArgs e) => PasteFromClipboard();
+    private void MenuRefresh_Click(object sender, RoutedEventArgs e) => SyncFolderChanges();
+    private void MenuUndo_Click(object sender, RoutedEventArgs e) => Undo();
+    private void MenuRedo_Click(object sender, RoutedEventArgs e) => Redo();
+    private void MenuSelectAll_Click(object sender, RoutedEventArgs e) =>
+        Surface.SetSelection(new HashSet<string>(_doc.Items.Select(i => i.Id)));
+    private void MenuAlign_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.Tag is string mode)
+            AlignSelected(mode);
+    }
+    private void MenuGray_Click(object sender, RoutedEventArgs e) => ToggleGrayscaleSelected();
+    private void MenuFlipH_Click(object sender, RoutedEventArgs e) => FlipSelected(true);
+    private void MenuFlipV_Click(object sender, RoutedEventArgs e) => FlipSelected(false);
+    private void MenuRotL_Click(object sender, RoutedEventArgs e) => RotateSelected(-90);
+    private void MenuRotR_Click(object sender, RoutedEventArgs e) => RotateSelected(90);
+    private void MenuLock_Click(object sender, RoutedEventArgs e) => ToggleLockSelected();
+    private void MenuRemove_Click(object sender, RoutedEventArgs e) => RemoveSelected(deleteFiles: false);
+    private void MenuFitSel_Click(object sender, RoutedEventArgs e) => FitSelectedOrAll();
+    private void MenuResetZoom_Click(object sender, RoutedEventArgs e)
+    {
+        double vw = Math.Max(100, Surface.ActualWidth);
+        double vh = Math.Max(100, Surface.ActualHeight);
+        var centerWorld = Surface.ScreenToWorld(new Point(vw * 0.5, vh * 0.5));
+        _doc.Camera.Zoom = 1.0;
+        _doc.Camera.PanX = vw * 0.5 - centerWorld.X;
+        _doc.Camera.PanY = vh * 0.5 - centerWorld.Y;
+        Surface.SyncMediaVisibility();
+        Surface.InvalidateVisual();
+        MarkDirty();
+    }
+    private void MenuToggleGrid_Click(object sender, RoutedEventArgs e)
+    {
+        _doc.Camera.ShowGrid = !_doc.Camera.ShowGrid;
+        MarkDirty();
+        Surface.InvalidateVisual();
+    }
+    private void MenuBgColor_Click(object sender, RoutedEventArgs e)
+    {
+        if (sender is MenuItem mi && mi.Tag is string hex)
+        {
+            _doc.Camera.BackgroundHex = hex;
+            MarkDirty();
+            Surface.InvalidateVisual();
+        }
     }
 
     private void OpenProjectInteractive()
@@ -1348,8 +1479,12 @@ public partial class BoardWindow : Window
     }
 
     private void FitAll_Click(object sender, RoutedEventArgs e) => FitAll();
-    private void Topmost_Click(object sender, RoutedEventArgs e) => Topmost = BtnTopmost.IsChecked == true;
-    private void ClickThrough_Click(object sender, RoutedEventArgs e) => SetClickThrough(BtnClickThrough.IsChecked == true);
+    private void Topmost_Click(object sender, RoutedEventArgs e)
+    {
+        Topmost = MiTopmost.IsChecked;
+        UpdateStatusText();
+    }
+    private void ClickThrough_Click(object sender, RoutedEventArgs e) => SetClickThrough(MiClickThrough.IsChecked);
     private void OpenFolder_Click(object sender, RoutedEventArgs e)
     {
         if (Directory.Exists(_projectDir))

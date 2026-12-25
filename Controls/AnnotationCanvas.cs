@@ -298,8 +298,11 @@ public sealed class AnnotationSurface : FrameworkElement
         base.OnRender(dc);
         if (_baseImage == null) return;
 
-        var img = _rasterCache ?? _baseImage;
-        dc.DrawImage(img, new Rect(0, 0, _baseImage.PixelWidth, _baseImage.PixelHeight));
+        // Only paint the cached raster base image when actual raster annotations (Mosaic/Blur) exist.
+        // Both SnipOverlayWindow and PinWindow already render the live image underneath AnnotationSurface,
+        // so skipping unchanged _baseImage prevents stale cropped pixels from ghosting during selection move/resize.
+        if (_rasterCache != null && !ReferenceEquals(_rasterCache, _baseImage))
+            dc.DrawImage(_rasterCache, new Rect(0, 0, _baseImage.PixelWidth, _baseImage.PixelHeight));
 
         foreach (var item in _items)
         {
