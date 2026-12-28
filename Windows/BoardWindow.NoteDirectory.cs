@@ -409,7 +409,7 @@ public partial class BoardWindow
         NoteDirectoryBubble.IsChecked = false;
         _editingNote = note;
         _editorMode = EditorMode.NoteDirectoryTitle;
-        TxtEditorTitle.Text = "设置目录标题（Enter 保存；留空则移出目录）";
+        TxtEditorTitle.Text = "设置目录标题（Enter 保存；留空则使用便签首行）";
         TxtNoteInput.Text = note.Caption;
         NoteEditorOverlay.Visibility = Visibility.Visible;
         TxtNoteInput.Focus();

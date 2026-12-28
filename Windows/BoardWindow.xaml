@@ -508,7 +508,7 @@
                         <Rectangle Width="1" Height="16" Fill="#30FFFFFF" Margin="7,0"/>
                         <Button x:Name="BtnNoteTheme" Style="{StaticResource BarBtn}" Height="24" Padding="8,0" Content="亮/暗" Click="NoteThemeToggle_Click" ToolTip="切换亮色 / 深色便签底色"/>
                         <Button Style="{StaticResource BarBtn}" Padding="8,0" Height="24" Content="目录标题"
-                                Click="NoteDirectoryRename_Click" ToolTip="给便签命名，加入当前画布的便签目录"/>
+                                Click="NoteDirectoryRename_Click" ToolTip="设置便签在画布目录中的显示标题（留空则使用首行）"/>
                         <Button x:Name="BtnNoteUnbind" Visibility="Collapsed" Style="{StaticResource BarBtn}" Height="24" Padding="8,0" Content="解绑" Click="NoteUnbind_Click" ToolTip="解除与下方素材的绑定"/>
                     </StackPanel>
                 </Border>
