@@ -75,6 +75,7 @@ public partial class SettingsWindow : Window
         SelectComboByTag(CmbRecordCountdown, c.RecordCountdownSeconds.ToString());
         TxtRecordPattern.Text = c.RecordFileNamePattern;
 
+        ChkPrioritizeHotkeys.IsChecked = c.PrioritizeHotkeys;
         _hkSnip = c.HotkeySnip.Clone();
         _hkQuickSave = c.HotkeyQuickSave.Clone();
         _hkRecordVideo = c.HotkeyRecordVideo.Clone();
@@ -100,7 +101,12 @@ public partial class SettingsWindow : Window
     }
 
     private void RefreshHotkeyWarning()
-        => TxtHotkeyWarning.Text = string.Join("\n", _hotkeyService.RegistrationFailures);
+    {
+        TxtHotkeyWarning.Text = string.Join("\n", _hotkeyService.RegistrationFailures);
+        var overrides = _hotkeyService.PriorityOverrides;
+        TxtHotkeyPriority.Text = overrides.Count == 0 ? string.Empty
+            : "正在优先处理被占用的热键：" + string.Join("、", overrides);
+    }
 
     private void HotkeyBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -208,6 +214,7 @@ public partial class SettingsWindow : Window
             ActiveBoardFolder = _configService.Config.ActiveBoardFolder,
             RecentBoardFolders = new List<string>(_configService.Config.RecentBoardFolders),
 
+            PrioritizeHotkeys = ChkPrioritizeHotkeys.IsChecked == true,
             HotkeySnip = _hkSnip.Clone(),
             HotkeyQuickSave = _hkQuickSave.Clone(),
             HotkeyRecordVideo = _hkRecordVideo.Clone(),

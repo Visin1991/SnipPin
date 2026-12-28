@@ -154,6 +154,7 @@ public sealed class AppConfig
     public System.Collections.Generic.List<string> RecentBoardFolders { get; set; } = new();
 
     // Hotkeys
+    public bool PrioritizeHotkeys { get; set; } = true;
     public HotkeyBinding HotkeySnip { get; set; } = new(0x70);                                         // F1
     public HotkeyBinding HotkeyPin { get; set; } = new(0x72);                                          // F3
     public HotkeyBinding HotkeyBoard { get; set; } = new(0x73);                                        // F4

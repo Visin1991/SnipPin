@@ -21,14 +21,30 @@ public sealed class HotkeyService : IDisposable
     private readonly Dictionary<int, Registration> _registrations = new();
     private readonly List<string> _duplicates = new();
     private readonly DispatcherTimer _retryTimer = new() { Interval = TimeSpan.FromSeconds(2) };
+    private PriorityHotkeys? _priority;
     private int _nextId = 1000;
 
     public event Action? RegistrationFailuresChanged;
 
-    public IReadOnlyList<string> RegistrationFailures => _registrations.Values
-        .Where(r => r.Error.HasValue)
-        .Select(r => r.IsBusy ? $"{r.Name} 已被占用，将自动重试" : $"{r.Name} 注册失败（错误 {r.Error}）")
-        .Concat(_duplicates).ToList();
+    public IReadOnlyList<string> RegistrationFailures
+    {
+        get
+        {
+            var failures = _registrations.Values
+                .Where(r => r.Error.HasValue && !HasPriority(r))
+                .Select(r => r.IsBusy ? $"{r.Name} 已被占用，将自动重试" : $"{r.Name} 注册失败（错误 {r.Error}）")
+                .Concat(_duplicates).ToList();
+            if (_priority?.Error is int error)
+                failures.Add($"热键优先模式启动失败（错误 {error}），已使用常规注册");
+            return failures;
+        }
+    }
+
+    public IReadOnlyList<string> PriorityOverrides => _registrations.Values
+        .Where(r => r.IsBusy && HasPriority(r)).Select(r => r.Name).ToList();
+
+    private bool HasPriority(Registration registration)
+        => _priority is { Error: null } && _priority.Contains(registration.Id);
 
     public HotkeyService()
     {
@@ -46,6 +62,8 @@ public sealed class HotkeyService : IDisposable
     public void UnregisterAll()
     {
         _retryTimer.Stop();
+        _priority?.Dispose();
+        _priority = null;
         foreach (var registration in _registrations.Values)
             if (registration.Error == null)
                 Win32.UnregisterHotKey(_source.Handle, registration.Id);
@@ -58,7 +76,7 @@ public sealed class HotkeyService : IDisposable
         if (binding == null || binding.IsEmpty)
             return true;
 
-        uint mods = Win32.MOD_NOREPEAT;
+        uint mods = 0;
         if (binding.Ctrl) mods |= Win32.MOD_CONTROL;
         if (binding.Alt) mods |= Win32.MOD_ALT;
         if (binding.Shift) mods |= Win32.MOD_SHIFT;
@@ -84,8 +102,19 @@ public sealed class HotkeyService : IDisposable
     private void RegisterWithWindows(Registration registration)
     {
         registration.Error = Win32.RegisterHotKey(
-            _source.Handle, registration.Id, registration.Modifiers, registration.Key)
+            _source.Handle, registration.Id, registration.Modifiers | Win32.MOD_NOREPEAT, registration.Key)
             ? null : Marshal.GetLastPInvokeError();
+    }
+
+    // Install after all bindings are registered. Reapplying puts this hook first again.
+    public void EnablePriority()
+    {
+        _priority?.Dispose();
+        var bindings = _registrations.Values
+            .Where(r => (r.Error == null || r.IsBusy) && PriorityHotkeys.Supports(r.Key, r.Modifiers))
+            .ToDictionary(r => (r.Key, r.Modifiers), r => r.Id);
+        _priority = bindings.Count == 0 ? null : new PriorityHotkeys(_source.Handle, bindings);
+        RegistrationFailuresChanged?.Invoke();
     }
 
     private void RetryBusyHotkeys(object? sender, EventArgs e)
@@ -108,10 +137,11 @@ public sealed class HotkeyService : IDisposable
 
     private IntPtr WndProc(IntPtr hwnd, int msg, IntPtr wParam, IntPtr lParam, ref bool handled)
     {
-        if (msg == Win32.WM_HOTKEY)
+        if (msg is Win32.WM_HOTKEY or Win32.WM_PRIORITY_HOTKEY)
         {
             int id = wParam.ToInt32();
-            if (_registrations.TryGetValue(id, out var registration) && registration.Error == null)
+            if (_registrations.TryGetValue(id, out var registration)
+                && (msg == Win32.WM_HOTKEY ? registration.Error == null : HasPriority(registration)))
             {
                 handled = true;
                 registration.Callback();
