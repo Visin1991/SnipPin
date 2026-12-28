@@ -18,7 +18,7 @@
     <Description>Lightweight Screenshot &amp; Pinning Tool inspired by Snipaste</Description>
     <Version>1.5.0</Version>
     <NoWarn>CA1416</NoWarn>
-    <DefaultItemExcludes>$(DefaultItemExcludes);Setup\**;dist\**</DefaultItemExcludes>
+    <DefaultItemExcludes>$(DefaultItemExcludes);Setup\**;Tests\**;dist\**</DefaultItemExcludes>
   </PropertyGroup>
 
   <ItemGroup>

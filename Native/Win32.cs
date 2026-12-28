@@ -53,6 +53,7 @@ internal static class Win32
     public const uint MOD_SHIFT = 0x0004;
     public const uint MOD_WIN = 0x0008;
     public const uint MOD_NOREPEAT = 0x4000;
+    public const int ERROR_HOTKEY_ALREADY_REGISTERED = 1409;
 
     public const uint WDA_NONE = 0x00000000;
     public const uint WDA_EXCLUDEFROMCAPTURE = 0x00000011;

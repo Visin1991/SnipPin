@@ -33,6 +33,8 @@ public partial class SettingsWindow : Window
         _reRegisterHotkeys = reRegisterHotkeys;
 
         LoadFromConfig(_configService.Config);
+        _hotkeyService.RegistrationFailuresChanged += RefreshHotkeyWarning;
+        Closed += (_, _) => _hotkeyService.RegistrationFailuresChanged -= RefreshHotkeyWarning;
     }
 
     private void LoadFromConfig(AppConfig c)
@@ -94,12 +96,11 @@ public partial class SettingsWindow : Window
         HkBoard.Text = _hkBoard.ToDisplayString();
         HkTogglePins.Text = _hkTogglePins.ToDisplayString();
         HkClickThrough.Text = _hkClickThrough.ToDisplayString();
-
-        if (_hotkeyService.RegistrationFailures.Count > 0)
-            TxtHotkeyWarning.Text = "以下热键被其他程序占用，注册失败：\n" + string.Join("、", _hotkeyService.RegistrationFailures);
-        else
-            TxtHotkeyWarning.Text = string.Empty;
+        RefreshHotkeyWarning();
     }
+
+    private void RefreshHotkeyWarning()
+        => TxtHotkeyWarning.Text = string.Join("\n", _hotkeyService.RegistrationFailures);
 
     private void HotkeyBox_PreviewKeyDown(object sender, KeyEventArgs e)
     {
@@ -219,7 +220,6 @@ public partial class SettingsWindow : Window
 
         _configService.Save(updated);
         _reRegisterHotkeys();
-        RefreshHotkeyText();
         Close();
     }
 
