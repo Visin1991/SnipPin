@@ -56,7 +56,7 @@ public partial class BoardWindow : Window
     private Point _resizeStartWorld;
     private bool _draggingVideoSlider;
     private bool _updatingNoteBar;
-    private enum EditorMode { Note, Caption, GroupTitle }
+    private enum EditorMode { Note, Caption, GroupTitle, NoteDirectoryTitle }
 
     private BoardItem? _editingNote;
     private EditorMode _editorMode;
@@ -111,7 +111,7 @@ public partial class BoardWindow : Window
             Surface.Focus();
             _videoUiTimer.Start();
         };
-        Closed += (_, _) => CleanupProject(saveFirst: true);
+        Closed += (_, _) => { StopDirectoryTravel(save: true); CleanupProject(saveFirst: true); };
         SizeChanged += (_, _) =>
         {
             Surface.SyncMediaVisibility();
@@ -125,6 +125,8 @@ public partial class BoardWindow : Window
             e.Handled = true;
         };
 
+        Surface.PreviewMouseDown += (_, _) => StopDirectoryTravel(save: true);
+        Surface.PreviewMouseWheel += (_, _) => StopDirectoryTravel(save: true);
         Surface.MouseWheel += OnSurfaceMouseWheel;
         Surface.MouseDown += OnSurfaceMouseDown;
         Surface.MouseMove += OnSurfaceMouseMove;
@@ -135,7 +137,11 @@ public partial class BoardWindow : Window
     public void LoadProject(string projectDir)
     {
         if (string.IsNullOrWhiteSpace(projectDir)) return;
+        StopDirectoryTravel(save: true);
+        NoteDirectoryBubble.IsChecked = false;
         projectDir = Path.GetFullPath(projectDir);
+        if (!string.Equals(projectDir, _projectDir, StringComparison.OrdinalIgnoreCase))
+            _collapsedDirectoryGroups.Clear();
         CleanupProject(saveFirst: !string.IsNullOrEmpty(_projectDir));
 
         _projectDir = projectDir;
@@ -404,6 +410,7 @@ public partial class BoardWindow : Window
     private void MarkDirty()
     {
         _dirty = true;
+        QueueDirectoryRefresh();
         _saveTimer.Stop();
         _saveTimer.Start();
         TxtStatus.Text = $"{_doc.Items.Count} 项素材 · 待保存";
@@ -783,6 +790,18 @@ public partial class BoardWindow : Window
     private void OnBoardPreviewKeyDown(object sender, KeyEventArgs e)
     {
         if (NoteEditorOverlay.Visibility == Visibility.Visible) return;
+        if (NoteDirectoryBubble.IsChecked == true)
+        {
+            if (e.Key == Key.Escape)
+            {
+                NoteDirectoryBubble.IsChecked = false;
+                NoteDirectoryBubble.Focus();
+                e.Handled = true;
+                return;
+            }
+            if (DirectoryPanel.IsKeyboardFocusWithin) return;
+        }
+        StopDirectoryTravel(save: true);
 
         bool ctrl = (Keyboard.Modifiers & ModifierKeys.Control) != 0;
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
@@ -891,6 +910,7 @@ public partial class BoardWindow : Window
                 if (hit.Type == BoardItemType.Note)
                 {
                     menu.Items.Add(Item("编辑便签内容", () => OpenNoteEditor(hit)));
+                    menu.Items.Add(Item("设置目录标题…", () => OpenNoteDirectoryTitleEditor(hit)));
                     menu.Items.Add(Item("复制便签文字", () => CopyNoteText(hit), "Ctrl+C"));
                     menu.Items.Add(Item("贴到桌面", () => PinItemToDesktop(hit, 0), "T"));
                     menu.Items.Add(new Separator());
@@ -1620,6 +1640,11 @@ public partial class BoardWindow : Window
             PushUndo();
             switch (_editorMode)
             {
+                case EditorMode.NoteDirectoryTitle:
+                    // Caption is serialized and cloned already; notes did not display a media caption.
+                    _editingNote.Caption = string.Join(" ", TxtNoteInput.Text.Split(
+                        new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)).Trim();
+                    break;
                 case EditorMode.Caption:
                     _editingNote.Caption = TxtNoteInput.Text.Trim();
                     break;
@@ -1649,7 +1674,7 @@ public partial class BoardWindow : Window
     private void NoteInput_KeyDown(object sender, KeyEventArgs e)
     {
         if (e.Key == Key.Escape) { e.Handled = true; NoteCancel_Click(sender, e); }
-        else if (e.Key == Key.Enter && (_editorMode == EditorMode.GroupTitle || (Keyboard.Modifiers & ModifierKeys.Control) != 0))
+        else if (e.Key == Key.Enter && (_editorMode is EditorMode.GroupTitle or EditorMode.NoteDirectoryTitle || (Keyboard.Modifiers & ModifierKeys.Control) != 0))
         {
             e.Handled = true;
             NoteSave_Click(sender, e);
