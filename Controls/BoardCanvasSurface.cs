@@ -595,12 +595,13 @@ public sealed class BoardCanvasSurface : FrameworkElement
     private void DrawCaptionPill(DrawingContext dc, BoardItem item, bool lightCanvas, bool selected)
     {
         var corners = GetScreenCorners(item);
-        double minX = corners[0].X, maxX = corners[0].X, minY = corners[0].Y;
+        double minX = corners[0].X, maxX = corners[0].X, minY = corners[0].Y, maxY = corners[0].Y;
         for (int i = 1; i < 4; i++)
         {
             if (corners[i].X < minX) minX = corners[i].X;
             if (corners[i].X > maxX) maxX = corners[i].X;
             if (corners[i].Y < minY) minY = corners[i].Y;
+            if (corners[i].Y > maxY) maxY = corners[i].Y;
         }
         double screenW = maxX - minX;
         if (screenW < 42) return;
@@ -626,7 +627,33 @@ public sealed class BoardCanvasSurface : FrameworkElement
         double pillH = ft.Height + 8;
         double centerX = (minX + maxX) * 0.5;
         double pillX = centerX - pillW * 0.5;
-        double pillY = minY - pillH - 6;
+        double aboveY = minY - pillH - 6;
+        var aboveRect = new Rect(pillX, aboveY, pillW, pillH);
+
+        // If a bound head-note occupies the space above this card (at any zoom level),
+        // flip the short caption pill cleanly below the card so they never overlap.
+        bool blockedAbove = false;
+        foreach (var note in _doc.Items)
+        {
+            if (note.Type != BoardItemType.Note || note.BoundParentId != item.Id) continue;
+            var nc = GetScreenCorners(note);
+            double nMinX = nc[0].X, nMaxX = nc[0].X, nMinY = nc[0].Y, nMaxY = nc[0].Y;
+            for (int i = 1; i < 4; i++)
+            {
+                if (nc[i].X < nMinX) nMinX = nc[i].X;
+                if (nc[i].X > nMaxX) nMaxX = nc[i].X;
+                if (nc[i].Y < nMinY) nMinY = nc[i].Y;
+                if (nc[i].Y > nMaxY) nMaxY = nc[i].Y;
+            }
+            var noteScreen = new Rect(nMinX - 6, nMinY - 6, (nMaxX - nMinX) + 12, (nMaxY - nMinY) + 12);
+            if (aboveRect.IntersectsWith(noteScreen))
+            {
+                blockedAbove = true;
+                break;
+            }
+        }
+
+        double pillY = blockedAbove ? maxY + 6 : aboveY;
         var pillRect = new Rect(pillX, pillY, pillW, pillH);
 
         var bgColor = lightCanvas ? Color.FromArgb(232, 255, 255, 255) : Color.FromArgb(220, 22, 25, 32);

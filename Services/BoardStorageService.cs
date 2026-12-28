@@ -359,24 +359,33 @@ public static class BoardStorageService
             return item.Type is not (BoardItemType.Note or BoardItemType.Group) && !string.IsNullOrWhiteSpace(item.Caption) ? 28.0 : 0.0;
         }
 
+        double BottomPad(BoardItem item)
+        {
+            bool hasBoundNote = boundByParent.TryGetValue(item.Id, out var notes) && notes.Count > 0;
+            bool hasCaption = item.Type is not (BoardItemType.Note or BoardItemType.Group) && !string.IsNullOrWhiteSpace(item.Caption);
+            return hasBoundNote && hasCaption ? 28.0 : 0.0;
+        }
+
         // Calculate target row width from total area for a pleasing ~16:10 board aspect ratio
         double totalArea = 0;
         double maxW = 0;
         foreach (var it in packable)
         {
             double tp = TopPad(it);
-            totalArea += Math.Max(64, it.Width + gap) * Math.Max(64, it.Height + tp + gap);
+            double bp = BottomPad(it);
+            totalArea += Math.Max(64, it.Width + gap) * Math.Max(64, it.Height + tp + bp + gap);
             if (it.Width > maxW) maxW = it.Width;
         }
         double targetRowW = Math.Max(maxW + gap, Math.Sqrt(totalArea * 1.55));
 
         // Sort tallest-first for compact shelves, reserving extra vertical space for captions / bound head-notes
-        var ordered = packable.OrderByDescending(i => i.Height + TopPad(i)).ToList();
+        var ordered = packable.OrderByDescending(i => i.Height + TopPad(i) + BottomPad(i)).ToList();
         double curX = 0, curY = 0, rowH = 0;
 
         foreach (var it in ordered)
         {
             double cap = TopPad(it);
+            double bot = BottomPad(it);
             if (curX > 0 && curX + it.Width > targetRowW)
             {
                 curX = 0;
@@ -398,7 +407,7 @@ public static class BoardStorageService
                 }
             }
             curX += it.Width + gap;
-            if (it.Height + cap > rowH) rowH = it.Height + cap;
+            if (it.Height + cap + bot > rowH) rowH = it.Height + cap + bot;
         }
     }
 
