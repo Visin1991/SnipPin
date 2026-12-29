@@ -357,7 +357,15 @@
             <TabItem Header="  热键  ">
                 <ScrollViewer VerticalScrollBarVisibility="Auto">
                     <StackPanel Margin="6,2">
+                    <CheckBox x:Name="ChkPrioritizeHotkeys" Content="优先响应 SnipPin 热键（会拦截其他程序的相同快捷键）"/>
+                    <TextBlock Foreground="#54647A" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,6"
+                               Text="支持功能键（F12 除外）、Print Screen 和带 Ctrl 或 Alt 的字母、数字组合。含 Win 的组合使用常规注册。"/>
+                    <TextBlock x:Name="TxtHotkeyPriority" Foreground="#1565C0" FontSize="12" TextWrapping="Wrap"/>
                     <TextBlock Style="{StaticResource SectionLabel}" Text="全局快捷键（点击输入框后直接按下按键组合，按 Backspace 清空）" Margin="0,4,0,10"/>
+                    <TextBlock x:Name="TxtHotkeyWarning"
+                               Foreground="#D93025"
+                               FontSize="12"
+                               TextWrapping="Wrap"/>
 
                     <Grid Margin="0,5">
                         <Grid.ColumnDefinitions><ColumnDefinition Width="180"/><ColumnDefinition Width="*"/></Grid.ColumnDefinitions>
@@ -399,12 +407,6 @@
                         <TextBlock Style="{StaticResource FieldLabel}" Text="切换所有贴图鼠标穿透"/>
                         <TextBox x:Name="HkClickThrough" Grid.Column="1" Style="{StaticResource HotkeyBox}" PreviewKeyDown="HotkeyBox_PreviewKeyDown"/>
                     </Grid>
-
-                    <TextBlock x:Name="TxtHotkeyWarning"
-                               Foreground="#D93025"
-                               FontSize="12"
-                               TextWrapping="Wrap"
-                               Margin="0,12,0,0"/>
                     </StackPanel>
                 </ScrollViewer>
             </TabItem>

@@ -68,6 +68,7 @@ public partial class App : Application
             onTogglePins: () => PinManager.ToggleAllVisibility(),
             onToggleClickThrough: ToggleClickThroughAll,
             onOpenSettings: OpenSettings,
+            onRefreshHotkeys: RefreshHotkeyPriority,
             onCheckUpdates: () => _ = CheckForUpdatesAsync(manual: true),
             onOpenAbout: OpenAbout,
             onExit: ExitApp);
@@ -81,15 +82,7 @@ public partial class App : Application
         };
 
         var cfg = ConfigService.Config;
-        if (HotkeyService.RegistrationFailures.Count > 0)
-        {
-            TrayService.ShowTip(
-                "部分热键被占用",
-                string.Join("、", HotkeyService.RegistrationFailures) + "\n可在偏好设置中修改热键。",
-                ToolTipIcon.Warning,
-                4000);
-        }
-        else
+        if (HotkeyService.RegistrationFailures.Count == 0 && HotkeyService.PriorityOverrides.Count == 0)
         {
             TrayService.ShowTip(
                 "SnipPin 已就绪",
@@ -177,6 +170,30 @@ public partial class App : Application
         HotkeyService.Register("参考画布", cfg.HotkeyBoard, () => Dispatcher.BeginInvoke(() => OpenBoard(null)));
         HotkeyService.Register("显示/隐藏贴图", cfg.HotkeyTogglePins, () => Dispatcher.BeginInvoke(() => PinManager.ToggleAllVisibility()));
         HotkeyService.Register("切换鼠标穿透", cfg.HotkeyToggleClickThrough, () => Dispatcher.BeginInvoke(ToggleClickThroughAll));
+        if (cfg.PrioritizeHotkeys)
+            HotkeyService.EnablePriority();
+
+        ShowHotkeyStatus();
+    }
+
+    private void RefreshHotkeyPriority()
+    {
+        HotkeyService.EnablePriority();
+        if (!ShowHotkeyStatus())
+            TrayService.ShowTip("SnipPin", "已重新应用热键优先模式。");
+    }
+
+    private bool ShowHotkeyStatus()
+    {
+        var failures = HotkeyService.RegistrationFailures;
+        if (failures.Count > 0)
+            TrayService.ShowTip("部分热键未生效", string.Join("\n", failures) + "\n可在偏好设置中修改热键。",
+                ToolTipIcon.Warning, 4000);
+        else if (HotkeyService.PriorityOverrides is { Count: > 0 } overrides)
+            TrayService.ShowTip("SnipPin 正在优先处理冲突热键", string.Join("、", overrides) + "\n可在偏好设置中关闭。");
+        else
+            return false;
+        return true;
     }
 
     public void ToggleOrStartRecord(RecordFormat format)
