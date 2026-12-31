@@ -6,6 +6,7 @@ using System.Net.Http.Headers;
 using System.Reflection;
 using System.Security.Cryptography;
 using System.Text.Json;
+using System.Text.RegularExpressions;
 using System.Threading;
 using System.Threading.Tasks;
 using SnipPin.Models;
@@ -44,12 +45,21 @@ public readonly record struct DownloadProgress(long BytesRead, long TotalBytes, 
 public static class UpdateService
 {
     private static readonly HttpClient Http = CreateClient();
+    private static readonly HttpClient NoRedirectHttp = CreateNoRedirectClient();
 
     private static HttpClient CreateClient()
     {
         var client = new HttpClient { Timeout = TimeSpan.FromSeconds(25) };
         client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("SnipPin", CurrentVersionString));
         client.DefaultRequestHeaders.Accept.Add(new MediaTypeWithQualityHeaderValue("application/vnd.github+json"));
+        return client;
+    }
+
+    private static HttpClient CreateNoRedirectClient()
+    {
+        var handler = new HttpClientHandler { AllowAutoRedirect = false };
+        var client = new HttpClient(handler) { Timeout = TimeSpan.FromSeconds(25) };
+        client.DefaultRequestHeaders.UserAgent.Add(new ProductInfoHeaderValue("SnipPin", CurrentVersionString));
         return client;
     }
 
@@ -83,10 +93,16 @@ public static class UpdateService
             }
             if (!resp.IsSuccessStatusCode)
             {
+                int code = (int)resp.StatusCode;
+                DiagnosticLog.Warn("Update", $"GitHub API returned HTTP {code}, falling back to web releases redirect");
+                var fallback = await CheckViaWebRedirectAsync(owner, repo, ct).ConfigureAwait(false);
+                if (fallback != null)
+                    return fallback;
+
                 return new UpdateCheckResult
                 {
                     Success = false,
-                    ErrorMessage = $"检查更新失败（HTTP {(int)resp.StatusCode}）"
+                    ErrorMessage = $"检查更新失败（HTTP {code}）"
                 };
             }
 
@@ -98,6 +114,7 @@ public static class UpdateService
             }
 
             bool hasUpdate = info.Version > CurrentVersion;
+            DiagnosticLog.Info("Update", $"API check OK latest={info.DisplayVersion} current={CurrentVersionTag} hasUpdate={hasUpdate}");
             return new UpdateCheckResult
             {
                 Success = true,
@@ -111,8 +128,126 @@ public static class UpdateService
         }
         catch (Exception ex)
         {
+            DiagnosticLog.Error("Update", "CheckForUpdatesAsync failed", ex);
             return new UpdateCheckResult { Success = false, ErrorMessage = $"网络异常：{ex.Message}" };
         }
+    }
+
+    public static async Task<UpdateCheckResult?> CheckViaWebRedirectAsync(string owner, string repo, CancellationToken ct = default)
+    {
+        try
+        {
+            string latestPageUrl = $"https://github.com/{owner}/{repo}/releases/latest";
+            using var resp = await NoRedirectHttp.GetAsync(latestPageUrl, ct).ConfigureAwait(false);
+            var location = resp.Headers.Location?.ToString();
+            if (string.IsNullOrWhiteSpace(location))
+            {
+                DiagnosticLog.Warn("Update", $"Web redirect missing Location (HTTP {(int)resp.StatusCode})");
+                return null;
+            }
+
+            const string marker = "/releases/tag/";
+            int idx = location.IndexOf(marker, StringComparison.OrdinalIgnoreCase);
+            if (idx < 0)
+            {
+                if (location.TrimEnd('/').EndsWith("/releases", StringComparison.OrdinalIgnoreCase))
+                    return new UpdateCheckResult { Success = true, HasUpdate = false };
+                DiagnosticLog.Warn("Update", $"Unexpected web redirect target: {location}");
+                return null;
+            }
+
+            string tag = Uri.UnescapeDataString(location[(idx + marker.Length)..].Split('?', '#')[0].Trim('/'));
+            if (!TryParseVersion(tag, out var version))
+            {
+                DiagnosticLog.Warn("Update", $"Could not parse version from tag '{tag}'");
+                return null;
+            }
+
+            string htmlUrl = $"https://github.com/{owner}/{repo}/releases/tag/{Uri.EscapeDataString(tag)}";
+            string? downloadUrl = null;
+            string? assetName = null;
+            string? sha256Hex = null;
+
+            try
+            {
+                string assetsUrl = $"https://github.com/{owner}/{repo}/releases/expanded_assets/{Uri.EscapeDataString(tag)}";
+                string html = await NoRedirectHttp.GetStringAsync(assetsUrl, ct).ConfigureAwait(false);
+                (downloadUrl, assetName, sha256Hex) = ParseExpandedAssetsHtml(html, owner, repo);
+            }
+            catch (Exception ex)
+            {
+                DiagnosticLog.Warn("Update", $"expanded_assets fetch failed for {tag}: {ex.Message}");
+            }
+
+            var info = new UpdateInfo
+            {
+                TagName = tag,
+                Version = version,
+                Title = $"SnipPin {tag}",
+                ReleaseNotes = "当前通过 GitHub Releases 页面通道检测到新版本（API 请求受限已自动切换）。\n可点击「发布页」查看完整更新说明，或直接点击「立即更新」下载并自动校验安装。",
+                HtmlUrl = htmlUrl,
+                DownloadUrl = downloadUrl,
+                AssetFileName = assetName,
+                Sha256Hex = sha256Hex
+            };
+
+            bool hasUpdate = info.Version > CurrentVersion;
+            DiagnosticLog.Info("Update", $"Web fallback OK latest={info.DisplayVersion} current={CurrentVersionTag} hasUpdate={hasUpdate} hasAsset={downloadUrl != null} hasSha256={sha256Hex != null}");
+            return new UpdateCheckResult
+            {
+                Success = true,
+                HasUpdate = hasUpdate,
+                Latest = info
+            };
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Warn("Update", $"Web fallback failed: {ex.Message}");
+            return null;
+        }
+    }
+
+    public static (string? DownloadUrl, string? AssetName, string? Sha256Hex) ParseExpandedAssetsHtml(string html, string owner, string repo)
+    {
+        if (string.IsNullOrEmpty(html)) return (null, null, null);
+
+        string escapedOwner = Regex.Escape(owner);
+        string escapedRepo = Regex.Escape(repo);
+        var liMatches = Regex.Matches(html, @"<li\b[^>]*>.*?</li>", RegexOptions.Singleline | RegexOptions.IgnoreCase);
+
+        string? fallbackUrl = null;
+        string? fallbackName = null;
+        string? fallbackSha = null;
+
+        foreach (Match li in liMatches)
+        {
+            var hrefMatch = Regex.Match(
+                li.Value,
+                $@"href=""(/{escapedOwner}/{escapedRepo}/releases/download/[^""]+/([^""/]+\.exe))""",
+                RegexOptions.IgnoreCase);
+            if (!hrefMatch.Success) continue;
+
+            string fullUrl = "https://github.com" + hrefMatch.Groups[1].Value;
+            string name = Uri.UnescapeDataString(hrefMatch.Groups[2].Value);
+            var shaMatch = Regex.Match(li.Value, @"sha256:([0-9a-fA-F]{64})", RegexOptions.IgnoreCase);
+            string? sha = shaMatch.Success ? shaMatch.Groups[1].Value : null;
+
+            if (name.Equals("SnipPin-Setup.exe", StringComparison.OrdinalIgnoreCase))
+                return (fullUrl, name, sha);
+
+            if (name.Contains("Setup", StringComparison.OrdinalIgnoreCase) && fallbackUrl == null)
+            {
+                fallbackUrl = fullUrl;
+                fallbackName = name;
+                fallbackSha = sha;
+            }
+        }
+
+        return (fallbackUrl, fallbackName, fallbackSha);
     }
 
     public static UpdateInfo? ParseLatestReleaseJson(string json)
