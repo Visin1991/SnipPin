@@ -59,6 +59,7 @@ public sealed class PinManager
                     wb.Freeze();
                     PinImageAtCursor(wb, "图片贴图");
                     feedbackMessage = "已贴出剪贴板图片";
+                    DiagnosticLog.Info("Pin", $"PinFromClipboard image {wb.PixelWidth}x{wb.PixelHeight} seq={Win32.GetClipboardSequenceNumber()}");
                     return true;
                 }
             }

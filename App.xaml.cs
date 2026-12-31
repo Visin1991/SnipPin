@@ -74,9 +74,11 @@ public partial class App : Application
             onExit: ExitApp);
 
         RegisterGlobalHotkeys();
+        DiagnosticLog.Info("App", $"Startup {UpdateService.CurrentVersionTag} trayLeftClick={ConfigService.Config.TrayLeftClickAction} autoSaveOnCopy={ConfigService.Config.AutoSaveOnCopy} board='{ConfigService.Config.ActiveBoardFolder}'");
 
         DispatcherUnhandledException += (_, args) =>
         {
+            DiagnosticLog.Error("App", "Unhandled dispatcher exception", args.Exception);
             args.Handled = true;
             TrayService?.ShowTip("SnipPin 运行提示", args.Exception.Message, ToolTipIcon.Warning);
         };
@@ -512,6 +514,7 @@ public partial class App : Application
 
     public void SendBitmapToBoard(System.Windows.Media.Imaging.BitmapSource bitmap, string prefix = "Snip")
     {
+        DiagnosticLog.Info("App", $"SendBitmapToBoard prefix={prefix} size={bitmap.PixelWidth}x{bitmap.PixelHeight} seq={Native.Win32.GetClipboardSequenceNumber()}");
         var board = OpenBoard(null);
         // Ensure loaded before adding if newly created
         if (board.IsLoaded)
@@ -522,6 +525,7 @@ public partial class App : Application
 
     public void SendFileToBoard(string filePath)
     {
+        DiagnosticLog.Info("App", $"SendFileToBoard file='{System.IO.Path.GetFileName(filePath)}'");
         var board = OpenBoard(null);
         if (board.IsLoaded)
             board.AddMediaFile(filePath);

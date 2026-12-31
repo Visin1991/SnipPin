@@ -173,12 +173,22 @@ public static class ScreenCaptureService
         try
         {
             Clipboard.SetImage(source);
+            DiagnosticLog.Info("Clipboard", $"SetImage {source.PixelWidth}x{source.PixelHeight} seq={Win32.GetClipboardSequenceNumber()}");
         }
-        catch
+        catch (Exception ex)
         {
+            DiagnosticLog.Warn("Clipboard", $"SetImage retry after {ex.GetType().Name}: {ex.Message}");
             // Retry once if clipboard is momentarily locked by another app
             System.Threading.Thread.Sleep(50);
-            try { Clipboard.SetImage(source); } catch { }
+            try
+            {
+                Clipboard.SetImage(source);
+                DiagnosticLog.Info("Clipboard", $"SetImage retry OK {source.PixelWidth}x{source.PixelHeight} seq={Win32.GetClipboardSequenceNumber()}");
+            }
+            catch (Exception ex2)
+            {
+                DiagnosticLog.Error("Clipboard", "SetImage retry failed", ex2);
+            }
         }
     }
 

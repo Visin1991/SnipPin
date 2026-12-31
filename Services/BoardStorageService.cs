@@ -74,6 +74,7 @@ public static class BoardStorageService
 
         doc.Camera ??= new BoardCamera();
         doc.Items ??= new List<BoardItem>();
+        doc.IgnoredFiles ??= new List<string>();
         if (string.IsNullOrWhiteSpace(doc.Name))
             doc.Name = new DirectoryInfo(projectDir).Name;
 
@@ -157,9 +158,14 @@ public static class BoardStorageService
         => doc.Items.Count == 0 ? 0 : doc.Items.Max(i => i.ZIndex) + 1;
 
     /// <summary>
-    /// Finds media files in projectDir (excluding .snippin cache) that are not yet tracked in doc.Items.
+    /// Finds media files in projectDir (excluding .snippin cache, tracked items, and ignored files)
+    /// that are not yet tracked in doc.Items. When onlyRelativePaths is provided, only inspects those paths.
     /// </summary>
-    public static List<(string RelativePath, BoardItemType Type)> ScanUnregisteredMedia(string projectDir, BoardDocument doc)
+    public static List<(string RelativePath, BoardItemType Type)> ScanUnregisteredMedia(
+        string projectDir,
+        BoardDocument doc,
+        ISet<string>? extraIgnored = null,
+        ISet<string>? onlyRelativePaths = null)
     {
         var results = new List<(string, BoardItemType)>();
         if (!Directory.Exists(projectDir)) return results;
@@ -170,9 +176,37 @@ public static class BoardStorageService
                 .Select(i => NormalizeRelative(i.File)),
             StringComparer.OrdinalIgnoreCase);
 
-        foreach (string file in Directory.EnumerateFiles(projectDir, "*.*", SearchOption.AllDirectories))
+        var ignored = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (doc.IgnoredFiles != null)
+        {
+            foreach (string f in doc.IgnoredFiles)
+                if (!string.IsNullOrWhiteSpace(f)) ignored.Add(NormalizeRelative(f));
+        }
+        if (extraIgnored != null)
+        {
+            foreach (string f in extraIgnored)
+                if (!string.IsNullOrWhiteSpace(f)) ignored.Add(NormalizeRelative(f));
+        }
+
+        IEnumerable<string> candidates;
+        if (onlyRelativePaths != null)
+        {
+            if (onlyRelativePaths.Count == 0) return results;
+            candidates = onlyRelativePaths
+                .Select(r => Path.GetFullPath(Path.Combine(projectDir, r)))
+                .Where(File.Exists);
+        }
+        else
+        {
+            candidates = Directory.EnumerateFiles(projectDir, "*.*", SearchOption.AllDirectories);
+        }
+
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        foreach (string file in candidates)
         {
             string rel = Path.GetRelativePath(projectDir, file);
+            if (rel.StartsWith("..", StringComparison.Ordinal))
+                continue;
             if (rel.StartsWith(CacheFolderName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
                 || rel.StartsWith(CacheFolderName + "/", StringComparison.OrdinalIgnoreCase))
                 continue;
@@ -183,8 +217,9 @@ public static class BoardStorageService
             if (!type.HasValue) continue;
 
             string norm = NormalizeRelative(rel);
-            if (!tracked.Contains(norm))
-                results.Add((norm, type.Value));
+            if (tracked.Contains(norm) || ignored.Contains(norm) || !seen.Add(norm))
+                continue;
+            results.Add((norm, type.Value));
         }
 
         return results;

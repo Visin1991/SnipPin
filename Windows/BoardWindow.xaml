@@ -373,6 +373,7 @@
                                 <MenuItem Header="打包导出 ZIP..." Click="ExportZip_Click"/>
                                 <MenuItem Header="刷新目录检测新增素材" InputGestureText="F5" Click="MenuRefresh_Click"/>
                                 <MenuItem Header="打开当前工程目录" Click="OpenFolder_Click"/>
+                                <MenuItem Header="打开日志目录" Click="OpenLogFolder_Click"/>
                                 <Separator/>
                                 <MenuItem x:Name="MiRecentProjects" Header="最近打开的工程"/>
                             </MenuItem>

@@ -81,7 +81,9 @@ public sealed class TrayService : IDisposable
         _notifyIcon.MouseClick += (_, e) =>
         {
             if (e.Button != MouseButtons.Left) return;
-            switch (_configService.Config.TrayLeftClickAction)
+            var action = _configService.Config.TrayLeftClickAction;
+            DiagnosticLog.Info("Tray", $"MouseClick Left action={action}");
+            switch (action)
             {
                 case TrayLeftClickAction.OpenBoard:
                     _onOpenBoard(null);
@@ -94,7 +96,10 @@ public sealed class TrayService : IDisposable
         _notifyIcon.MouseDoubleClick += (_, e) =>
         {
             if (e.Button == MouseButtons.Left && _configService.Config.TrayLeftClickAction == TrayLeftClickAction.None)
+            {
+                DiagnosticLog.Info("Tray", "MouseDoubleClick Left -> Snip");
                 _onSnip();
+            }
         };
 
         var menu = new ContextMenuStrip();
@@ -208,6 +213,7 @@ public sealed class TrayService : IDisposable
         menu.Items.Add("偏好设置...", null, (_, _) => _onOpenSettings());
         if (cfg.PrioritizeHotkeys)
             menu.Items.Add("重新取得热键优先权", null, (_, _) => _onRefreshHotkeys());
+        menu.Items.Add("打开日志目录", null, (_, _) => DiagnosticLog.OpenLogDirectory());
         menu.Items.Add("检查更新...", null, (_, _) => _onCheckUpdates());
         menu.Items.Add("关于 SnipPin", null, (_, _) => _onOpenAbout());
         menu.Items.Add(new ToolStripSeparator());

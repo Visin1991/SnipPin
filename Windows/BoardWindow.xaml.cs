@@ -4,6 +4,7 @@ using System.Collections.Specialized;
 using System.Diagnostics;
 using System.IO;
 using System.Linq;
+using System.Threading;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Input;
@@ -36,6 +37,12 @@ public partial class BoardWindow : Window
     private BoardThumbnailService? _thumbs;
     private BoardMediaHost? _media;
     private FileSystemWatcher? _watcher;
+    private readonly object _watcherLock = new();
+    private readonly Dictionary<string, long> _selfWrittenFiles = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _pendingWatcherPaths = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _sessionIgnoredFiles = new(StringComparer.OrdinalIgnoreCase);
+    private int _selfWritingDepth;
+    private const long SelfWriteSuppressMs = 10_000;
 
     private readonly Stack<BoardDocument> _undoStack = new();
     private readonly Stack<BoardDocument> _redoStack = new();
@@ -83,7 +90,7 @@ public partial class BoardWindow : Window
         _watcherDebounceTimer.Tick += (_, _) =>
         {
             _watcherDebounceTimer.Stop();
-            SyncFolderChanges();
+            SyncFolderChanges(isManualRefresh: false);
         };
 
         _videoUiTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(180) };
@@ -159,11 +166,19 @@ public partial class BoardWindow : Window
 
         _undoStack.Clear();
         _redoStack.Clear();
+        _sessionIgnoredFiles.Clear();
+        lock (_watcherLock)
+        {
+            _selfWrittenFiles.Clear();
+            _pendingWatcherPaths.Clear();
+        }
         Surface.SetSelection(new HashSet<string>());
         Surface.Bind(_doc, _thumbs, _media);
 
+        DiagnosticLog.Info("Board", $"LoadProject dir='{_projectDir}' items={_doc.Items.Count} ignored={_doc.IgnoredFiles.Count}");
+
         // Scan for any unregistered media dropped externally into folder
-        int added = AutoImportUnregistered(showToast: false);
+        int added = AutoImportUnregistered(showToast: false, trigger: "LoadProject", onlyPaths: null);
         if (added > 0)
             MarkDirty();
 
@@ -183,8 +198,20 @@ public partial class BoardWindow : Window
     public void AddBitmapFromSnip(BitmapSource bitmap, string prefix = "Snip")
     {
         if (string.IsNullOrEmpty(_projectDir)) return;
+        int before = _doc.Items.Count;
         PushUndo();
-        string rel = BoardStorageService.SaveBitmapIntoProject(_projectDir, bitmap, prefix);
+        string rel;
+        Interlocked.Increment(ref _selfWritingDepth);
+        try
+        {
+            rel = BoardStorageService.SaveBitmapIntoProject(_projectDir, bitmap, prefix);
+            MarkSelfWritten(rel);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _selfWritingDepth);
+        }
+        RemoveIgnoredFile(rel);
         var origin = BoardStorageService.FindNextPlacementOrigin(_doc, Math.Min(560, bitmap.PixelWidth), Math.Min(420, bitmap.PixelHeight));
         double w = bitmap.PixelWidth;
         double h = bitmap.PixelHeight;
@@ -208,6 +235,7 @@ public partial class BoardWindow : Window
         CenterCameraOn(item.GetWorldBounds());
         MarkDirty();
         UpdateStatusText();
+        DiagnosticLog.Info("Board", $"AddBitmapFromSnip prefix={prefix} file='{rel}' size={bitmap.PixelWidth}x{bitmap.PixelHeight} items={before}->{_doc.Items.Count}");
         ShowToast($"已收入画布：{Path.GetFileName(rel)}");
     }
 
@@ -217,8 +245,20 @@ public partial class BoardWindow : Window
         var type = BoardStorageService.ClassifyFile(sourcePath);
         if (!type.HasValue) return;
 
+        int before = _doc.Items.Count;
         PushUndo();
-        string rel = BoardStorageService.ImportFileIntoProject(_projectDir, sourcePath);
+        string rel;
+        Interlocked.Increment(ref _selfWritingDepth);
+        try
+        {
+            rel = BoardStorageService.ImportFileIntoProject(_projectDir, sourcePath);
+            MarkSelfWritten(rel);
+        }
+        finally
+        {
+            Interlocked.Decrement(ref _selfWritingDepth);
+        }
+        RemoveIgnoredFile(rel);
         string full = BoardStorageService.ResolveItemPath(_projectDir, new BoardItem { File = rel });
 
         var item = new BoardItem
@@ -250,6 +290,7 @@ public partial class BoardWindow : Window
         Surface.SyncMediaVisibility();
         MarkDirty();
         UpdateStatusText();
+        DiagnosticLog.Info("Board", $"AddMediaFile src='{Path.GetFileName(sourcePath)}' rel='{rel}' type={type.Value} items={before}->{_doc.Items.Count}");
         ShowToast($"已添加 {Path.GetFileName(rel)}");
     }
 
@@ -308,6 +349,64 @@ public partial class BoardWindow : Window
 
     private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
 
+    private string? ToProjectRelative(string fullPath)
+    {
+        if (string.IsNullOrEmpty(_projectDir)) return null;
+        try
+        {
+            string rel = Path.GetRelativePath(_projectDir, fullPath);
+            if (rel.StartsWith("..", StringComparison.Ordinal)) return null;
+            return BoardStorageService.NormalizeRelative(rel);
+        }
+        catch { return null; }
+    }
+
+    private void MarkSelfWritten(string rel)
+    {
+        string norm = BoardStorageService.NormalizeRelative(rel);
+        long now = Environment.TickCount64;
+        lock (_watcherLock)
+        {
+            if (_selfWrittenFiles.Count > 64)
+            {
+                foreach (var k in _selfWrittenFiles.Where(kv => kv.Value < now).Select(kv => kv.Key).ToList())
+                    _selfWrittenFiles.Remove(k);
+            }
+            _selfWrittenFiles[norm] = now + SelfWriteSuppressMs;
+        }
+    }
+
+    private bool IsSelfWritten(string rel)
+    {
+        string norm = BoardStorageService.NormalizeRelative(rel);
+        long now = Environment.TickCount64;
+        lock (_watcherLock)
+        {
+            if (_selfWrittenFiles.TryGetValue(norm, out long expiry))
+            {
+                if (now <= expiry) return true;
+                _selfWrittenFiles.Remove(norm);
+            }
+            return false;
+        }
+    }
+
+    private void AddIgnoredFile(string rel)
+    {
+        string norm = BoardStorageService.NormalizeRelative(rel);
+        if (string.IsNullOrWhiteSpace(norm)) return;
+        if (!_doc.IgnoredFiles.Any(f => string.Equals(BoardStorageService.NormalizeRelative(f), norm, StringComparison.OrdinalIgnoreCase)))
+            _doc.IgnoredFiles.Add(norm);
+    }
+
+    private void RemoveIgnoredFile(string rel)
+    {
+        string norm = BoardStorageService.NormalizeRelative(rel);
+        if (string.IsNullOrWhiteSpace(norm)) return;
+        _doc.IgnoredFiles.RemoveAll(f => string.Equals(BoardStorageService.NormalizeRelative(f), norm, StringComparison.OrdinalIgnoreCase));
+        _sessionIgnoredFiles.Remove(norm);
+    }
+
     private void StartFolderWatcher(string dir)
     {
         try
@@ -325,6 +424,22 @@ public partial class BoardWindow : Window
                     return;
                 if (e.Name?.EndsWith(".tmp", StringComparison.OrdinalIgnoreCase) == true)
                     return;
+
+                string? rel = ToProjectRelative(e.FullPath);
+                if (string.IsNullOrEmpty(rel)) return;
+
+                if (Volatile.Read(ref _selfWritingDepth) > 0 || IsSelfWritten(rel))
+                {
+                    DiagnosticLog.Info("Watcher", $"suppressed self-write: {e.ChangeType} '{rel}'");
+                    return;
+                }
+
+                DiagnosticLog.Info("Watcher", $"queued: {e.ChangeType} '{rel}'");
+                lock (_watcherLock)
+                {
+                    if (e.ChangeType != WatcherChangeTypes.Deleted)
+                        _pendingWatcherPaths.Add(rel);
+                }
                 Dispatcher.BeginInvoke(() =>
                 {
                     _watcherDebounceTimer.Stop();
@@ -336,24 +451,48 @@ public partial class BoardWindow : Window
             _watcher.Renamed += (s, e) => handler(s, e);
             _watcher.EnableRaisingEvents = true;
         }
-        catch { }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Error("Watcher", $"StartFolderWatcher failed for '{dir}'", ex);
+        }
     }
 
-    private void SyncFolderChanges()
+    private void SyncFolderChanges(bool isManualRefresh = true)
     {
         if (string.IsNullOrEmpty(_projectDir)) return;
+        HashSet<string>? drained = null;
+        lock (_watcherLock)
+        {
+            if (_pendingWatcherPaths.Count > 0)
+            {
+                drained = new HashSet<string>(_pendingWatcherPaths, StringComparer.OrdinalIgnoreCase);
+                _pendingWatcherPaths.Clear();
+            }
+        }
+
         BoardStorageService.RefreshMissingFlags(_projectDir, _doc);
-        int added = AutoImportUnregistered(showToast: true);
+        int added = 0;
+        if (isManualRefresh)
+            added = AutoImportUnregistered(showToast: true, trigger: "ManualRefresh", onlyPaths: null);
+        else if (drained != null && drained.Count > 0)
+            added = AutoImportUnregistered(showToast: true, trigger: "Watcher", onlyPaths: drained);
+        else
+            DiagnosticLog.Info("Watcher", "SyncFolderChanges skipped scan (no external additions)");
+
         if (added > 0) MarkDirty();
         UpdateStatusText();
         Surface.SyncMediaVisibility();
         Surface.InvalidateVisual();
     }
 
-    private int AutoImportUnregistered(bool showToast)
+    private int AutoImportUnregistered(bool showToast, string trigger, ISet<string>? onlyPaths)
     {
-        var unregistered = BoardStorageService.ScanUnregisteredMedia(_projectDir, _doc);
-        if (unregistered.Count == 0) return 0;
+        var unregistered = BoardStorageService.ScanUnregisteredMedia(_projectDir, _doc, _sessionIgnoredFiles, onlyPaths);
+        if (unregistered.Count == 0)
+        {
+            DiagnosticLog.Info("Board", $"AutoImportUnregistered trigger={trigger} scope={(onlyPaths == null ? "full" : onlyPaths.Count.ToString())} found=0 ignored={_doc.IgnoredFiles.Count}+{_sessionIgnoredFiles.Count}");
+            return 0;
+        }
 
         foreach (var (rel, type) in unregistered)
         {
@@ -379,6 +518,9 @@ public partial class BoardWindow : Window
             _doc.Items.Add(item);
             _thumbs?.QueueThumbnailLoad(item);
         }
+
+        string sample = string.Join(", ", unregistered.Take(10).Select(u => u.RelativePath));
+        DiagnosticLog.Info("Board", $"AutoImportUnregistered trigger={trigger} scope={(onlyPaths == null ? "full" : onlyPaths.Count.ToString())} added={unregistered.Count} files=[{sample}]");
 
         if (showToast)
             ShowToast($"检测到目录新增 {unregistered.Count} 个素材，已追加至右侧");
@@ -816,18 +958,24 @@ public partial class BoardWindow : Window
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
 
-        if (ctrl && key == Key.Z) { e.Handled = true; Undo(); return; }
-        if (ctrl && key == Key.Y) { e.Handled = true; Redo(); return; }
+        if (ctrl && key == Key.Z) { e.Handled = true; DiagnosticLog.Info("Key", $"Ctrl+Z repeat={e.IsRepeat}"); Undo(); return; }
+        if (ctrl && key == Key.Y) { e.Handled = true; DiagnosticLog.Info("Key", $"Ctrl+Y repeat={e.IsRepeat}"); Redo(); return; }
 
         // Ignore key auto-repeat for one-shot commands (prevents burst Ctrl+V creating multiple copies)
-        if (e.IsRepeat) { e.Handled = true; return; }
+        if (e.IsRepeat)
+        {
+            if (ctrl && key == Key.V)
+                DiagnosticLog.Info("Key", "Ctrl+V repeat suppressed");
+            e.Handled = true;
+            return;
+        }
 
         if (ctrl && key == Key.O) { e.Handled = true; OpenProjectInteractive(); return; }
         if (ctrl && shift && key == Key.S) { e.Handled = true; SaveAsNewFolderInteractive(); return; }
         if (ctrl && key == Key.I) { e.Handled = true; ImportFiles_Click(this, new RoutedEventArgs()); return; }
-        if (key == Key.F5) { e.Handled = true; SyncFolderChanges(); return; }
-        if (ctrl && key == Key.V) { e.Handled = true; PasteFromClipboard(); return; }
-        if (ctrl && key == Key.C) { e.Handled = true; CopySelectedToClipboard(); return; }
+        if (key == Key.F5) { e.Handled = true; DiagnosticLog.Info("Key", "F5 manual refresh"); SyncFolderChanges(isManualRefresh: true); return; }
+        if (ctrl && key == Key.V) { e.Handled = true; PasteFromClipboard("Ctrl+V"); return; }
+        if (ctrl && key == Key.C) { e.Handled = true; DiagnosticLog.Info("Key", $"Ctrl+C sel={Surface.SelectedIds.Count}"); CopySelectedToClipboard(); return; }
         if (ctrl && key == Key.S) { e.Handled = true; SaveNow(); ShowToast("已保存工程"); return; }
         if (ctrl && key == Key.A) { e.Handled = true; Surface.SetSelection(new HashSet<string>(_doc.Items.Select(i => i.Id))); return; }
 
@@ -1110,7 +1258,7 @@ public partial class BoardWindow : Window
         }
         else
         {
-            menu.Items.Add(Item("粘贴剪贴板内容", PasteFromClipboard, "Ctrl+V"));
+            menu.Items.Add(Item("粘贴剪贴板内容", () => PasteFromClipboard("ContextMenu"), "Ctrl+V"));
             menu.Items.Add(Item("导入图片 / GIF / 视频...", () => ImportFilesAt(worldPt)));
             menu.Items.Add(Item("新建文字便签", () => CreateNoteAt(worldPt)));
             menu.Items.Add(Item("新建分组框", () => CreateGroupAt(worldPt)));
@@ -1126,7 +1274,7 @@ public partial class BoardWindow : Window
             }
             menu.Items.Add(bgMenu);
             menu.Items.Add(new Separator());
-            menu.Items.Add(Item("刷新目录检测新增文件", SyncFolderChanges));
+            menu.Items.Add(Item("刷新目录检测新增文件", () => SyncFolderChanges(isManualRefresh: true)));
             menu.Items.Add(Item("将当前画布另存为新文件夹...", SaveAsNewFolderInteractive));
             menu.Items.Add(Item("打开工程文件夹", () => Process.Start("explorer.exe", _projectDir)));
         }
@@ -1285,17 +1433,24 @@ public partial class BoardWindow : Window
             return;
 
         PushUndo();
+        var removedFiles = new List<string>();
         foreach (var it in enclosed)
         {
             _media?.RemoveItem(it.Id);
             _thumbs?.InvalidateItem(it.Id);
             _doc.Items.Remove(it);
+            if (!string.IsNullOrEmpty(it.File))
+            {
+                AddIgnoredFile(it.File);
+                removedFiles.Add(it.File);
+            }
         }
         _doc.Items.Remove(group);
         Surface.SetSelection(new HashSet<string>());
         MarkDirty();
         UpdateStatusText();
         Surface.InvalidateVisual();
+        DiagnosticLog.Info("Board", $"RemoveGroupWithContents group='{group.Text}' removed={enclosed.Count} files=[{string.Join(", ", removedFiles.Take(10))}] ignoredTotal={_doc.IgnoredFiles.Count}");
     }
 
     private void SetOpacitySelected(double opacity)
@@ -1349,15 +1504,25 @@ public partial class BoardWindow : Window
 
         PushUndo();
         var removedIds = new HashSet<string>(targets.Select(t => t.Id));
+        var removedFiles = new List<string>();
         foreach (var it in targets)
         {
             _media?.RemoveItem(it.Id);
             _thumbs?.InvalidateItem(it.Id);
             _doc.Items.Remove(it);
-            if (deleteFiles && !string.IsNullOrEmpty(it.File))
+            if (!string.IsNullOrEmpty(it.File))
             {
-                string full = BoardStorageService.ResolveItemPath(_projectDir, it);
-                try { if (File.Exists(full)) File.Delete(full); } catch { }
+                removedFiles.Add(it.File);
+                if (deleteFiles)
+                {
+                    RemoveIgnoredFile(it.File);
+                    string full = BoardStorageService.ResolveItemPath(_projectDir, it);
+                    try { if (File.Exists(full)) File.Delete(full); } catch { }
+                }
+                else
+                {
+                    AddIgnoredFile(it.File);
+                }
             }
         }
         // Detach any surviving head-notes whose parent card was deleted
@@ -1369,6 +1534,7 @@ public partial class BoardWindow : Window
         UpdateStatusText();
         UpdateVideoScrubber();
         Surface.InvalidateVisual();
+        DiagnosticLog.Info("Board", $"RemoveSelected deleteFiles={deleteFiles} count={targets.Count} files=[{string.Join(", ", removedFiles.Take(10))}] ignoredTotal={_doc.IgnoredFiles.Count}");
     }
 
     private void RelinkItem(BoardItem item)
@@ -1380,7 +1546,18 @@ public partial class BoardWindow : Window
         };
         if (dlg.ShowDialog(this) == true)
         {
-            string rel = BoardStorageService.ImportFileIntoProject(_projectDir, dlg.FileName);
+            string rel;
+            Interlocked.Increment(ref _selfWritingDepth);
+            try
+            {
+                rel = BoardStorageService.ImportFileIntoProject(_projectDir, dlg.FileName);
+                MarkSelfWritten(rel);
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _selfWritingDepth);
+            }
+            RemoveIgnoredFile(rel);
             item.File = rel;
             item.Missing = false;
             _thumbs?.InvalidateItem(item.Id);
@@ -1568,36 +1745,54 @@ public partial class BoardWindow : Window
         }
     }
 
-    private void PasteFromClipboard()
+    private void PasteFromClipboard(string source = "unknown")
     {
-        if (_isPasting) return;
         uint seq = Win32.GetClipboardSequenceNumber();
         long now = Environment.TickCount64;
-        // Suppress key-bounce / queued burst pastes of the exact same clipboard snapshot
-        if (seq != 0 && seq == _lastPasteSeq && now - _lastPasteDoneTick < PasteDuplicateCooldownMs)
+        long elapsed = _lastPasteDoneTick == 0 ? -1 : now - _lastPasteDoneTick;
+        if (_isPasting)
+        {
+            DiagnosticLog.Info("Paste", $"blocked re-entrancy source={source} seq={seq}");
             return;
+        }
+        // Suppress key-bounce / queued burst pastes of the exact same clipboard snapshot
+        if (seq != 0 && seq == _lastPasteSeq && elapsed >= 0 && elapsed < PasteDuplicateCooldownMs)
+        {
+            DiagnosticLog.Info("Paste", $"blocked cooldown source={source} seq={seq} elapsedMs={elapsed}");
+            return;
+        }
 
         _isPasting = true;
         bool pasted = false;
+        int before = _doc.Items.Count;
         try
         {
+            bool hasDrop = Clipboard.ContainsFileDropList();
+            bool hasImg = Clipboard.ContainsImage();
+            bool hasText = Clipboard.ContainsText();
+            DiagnosticLog.Info("Paste", $"start source={source} seq={seq} lastSeq={_lastPasteSeq} elapsedMs={elapsed} hasDrop={hasDrop} hasImg={hasImg} hasText={hasText} itemsBefore={before}");
+
             var center = Surface.ScreenToWorld(new Point(Surface.ActualWidth * 0.5, Surface.ActualHeight * 0.5));
-            if (Clipboard.ContainsFileDropList())
+            if (hasDrop)
             {
+                var rawDrop = Clipboard.GetFileDropList();
                 var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                var names = new List<string>();
                 int idx = 0;
-                foreach (string? f in Clipboard.GetFileDropList())
+                foreach (string? f in rawDrop)
                 {
                     if (string.IsNullOrEmpty(f) || !File.Exists(f)) continue;
                     string full = Path.GetFullPath(f);
                     if (!seen.Add(full)) continue;
+                    names.Add(Path.GetFileName(full));
                     AddMediaFile(full, new Point(center.X + idx * 24, center.Y + idx * 24));
                     idx++;
                 }
+                DiagnosticLog.Info("Paste", $"fileDrop rawCount={rawDrop.Count} uniqueAdded={idx} files=[{string.Join(", ", names.Take(10))}] itemsAfter={_doc.Items.Count}");
                 pasted = idx > 0;
                 return;
             }
-            if (Clipboard.ContainsImage())
+            if (hasImg)
             {
                 var img = Clipboard.GetImage();
                 if (img != null)
@@ -1607,9 +1802,10 @@ public partial class BoardWindow : Window
                     AddBitmapFromSnip(wb, "Paste");
                     pasted = true;
                 }
+                DiagnosticLog.Info("Paste", $"image pasted={pasted} itemsAfter={_doc.Items.Count}");
                 return;
             }
-            if (Clipboard.ContainsText())
+            if (hasText)
             {
                 string txt = Clipboard.GetText().Trim();
                 if (ColorHelper.TryParseColor(txt, out var col))
@@ -1631,14 +1827,21 @@ public partial class BoardWindow : Window
                     UpdateStatusText();
                     Surface.InvalidateVisual();
                     pasted = true;
+                    DiagnosticLog.Info("Paste", $"color hex={item.ColorHex} itemsAfter={_doc.Items.Count}");
                     return;
                 }
                 if (!string.IsNullOrWhiteSpace(txt))
                 {
                     CreateNoteAt(new Point(center.X - 140, center.Y - 70), txt);
                     pasted = true;
+                    DiagnosticLog.Info("Paste", $"note len={txt.Length} itemsAfter={_doc.Items.Count}");
                 }
             }
+        }
+        catch (Exception ex)
+        {
+            DiagnosticLog.Error("Paste", $"PasteFromClipboard failed source={source} seq={seq}", ex);
+            throw;
         }
         finally
         {
@@ -1827,17 +2030,39 @@ public partial class BoardWindow : Window
     private void Undo()
     {
         if (_undoStack.Count == 0) return;
+        var beforeFiles = new HashSet<string>(
+            _doc.Items.Where(i => !string.IsNullOrEmpty(i.File)).Select(i => BoardStorageService.NormalizeRelative(i.File)),
+            StringComparer.OrdinalIgnoreCase);
+        int before = _doc.Items.Count;
+
         _redoStack.Push(_doc.SnapshotLayout());
         _doc = _undoStack.Pop();
+
+        var afterFiles = new HashSet<string>(
+            _doc.Items.Where(i => !string.IsNullOrEmpty(i.File)).Select(i => BoardStorageService.NormalizeRelative(i.File)),
+            StringComparer.OrdinalIgnoreCase);
+        foreach (string f in beforeFiles)
+            if (!afterFiles.Contains(f)) _sessionIgnoredFiles.Add(f);
+        foreach (string f in afterFiles)
+            _sessionIgnoredFiles.Remove(f);
+
         RebindAfterHistory();
+        DiagnosticLog.Info("Board", $"Undo items={before}->{_doc.Items.Count} sessionIgnored={_sessionIgnoredFiles.Count}");
     }
 
     private void Redo()
     {
         if (_redoStack.Count == 0) return;
+        int before = _doc.Items.Count;
         _undoStack.Push(_doc.SnapshotLayout());
         _doc = _redoStack.Pop();
+
+        foreach (var it in _doc.Items)
+            if (!string.IsNullOrEmpty(it.File))
+                _sessionIgnoredFiles.Remove(BoardStorageService.NormalizeRelative(it.File));
+
         RebindAfterHistory();
+        DiagnosticLog.Info("Board", $"Redo items={before}->{_doc.Items.Count} sessionIgnored={_sessionIgnoredFiles.Count}");
     }
 
     private void RebindAfterHistory()
@@ -2190,8 +2415,8 @@ public partial class BoardWindow : Window
 
     private void MenuOpenProject_Click(object sender, RoutedEventArgs e) => OpenProjectInteractive();
     private void MenuSave_Click(object sender, RoutedEventArgs e) { SaveNow(); ShowToast("已保存工程"); }
-    private void MenuPaste_Click(object sender, RoutedEventArgs e) => PasteFromClipboard();
-    private void MenuRefresh_Click(object sender, RoutedEventArgs e) => SyncFolderChanges();
+    private void MenuPaste_Click(object sender, RoutedEventArgs e) => PasteFromClipboard("TopMenu");
+    private void MenuRefresh_Click(object sender, RoutedEventArgs e) => SyncFolderChanges(isManualRefresh: true);
     private void MenuUndo_Click(object sender, RoutedEventArgs e) => Undo();
     private void MenuRedo_Click(object sender, RoutedEventArgs e) => Redo();
     private void MenuCopy_Click(object sender, RoutedEventArgs e) => CopySelectedToClipboard();
@@ -2363,6 +2588,8 @@ public partial class BoardWindow : Window
         if (Directory.Exists(_projectDir))
             Process.Start("explorer.exe", _projectDir);
     }
+
+    private void OpenLogFolder_Click(object sender, RoutedEventArgs e) => DiagnosticLog.OpenLogDirectory();
 
     private void ExportZip_Click(object sender, RoutedEventArgs e)
     {

@@ -141,6 +141,7 @@ public sealed class BoardDocument
     public DateTime UpdatedAtUtc { get; set; } = DateTime.UtcNow;
     public BoardCamera Camera { get; set; } = new();
     public List<BoardItem> Items { get; set; } = new();
+    public List<string> IgnoredFiles { get; set; } = new();
 
     public BoardDocument SnapshotLayout()
     {
@@ -150,7 +151,8 @@ public sealed class BoardDocument
             Name = Name,
             UpdatedAtUtc = UpdatedAtUtc,
             Camera = Camera.Clone(),
-            Items = new List<BoardItem>(Items.Count)
+            Items = new List<BoardItem>(Items.Count),
+            IgnoredFiles = new List<string>(IgnoredFiles)
         };
         foreach (var it in Items)
             doc.Items.Add(it.Clone());
