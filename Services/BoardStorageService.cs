@@ -276,6 +276,133 @@ public static class BoardStorageService
         return NormalizeRelative(Path.GetRelativePath(projectDir, destPath));
     }
 
+    public sealed record UnreferencedMediaFile(
+        string RelativePath,
+        string FullPath,
+        long SizeBytes,
+        BoardItemType Type,
+        bool WasRemovedFromCanvas);
+
+    /// <summary>
+    /// Lists all media files inside projectDir (excluding .snippin cache and snippin.board.json)
+    /// that are NOT currently referenced by any item in doc.Items.
+    /// </summary>
+    public static List<UnreferencedMediaFile> FindUnreferencedMediaFiles(
+        string projectDir,
+        BoardDocument doc,
+        ISet<string>? sessionIgnored = null)
+    {
+        var results = new List<UnreferencedMediaFile>();
+        if (!Directory.Exists(projectDir)) return results;
+
+        var tracked = new HashSet<string>(
+            doc.Items
+                .Where(i => !string.IsNullOrWhiteSpace(i.File))
+                .Select(i => NormalizeRelative(i.File)),
+            StringComparer.OrdinalIgnoreCase);
+
+        var removed = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        if (doc.IgnoredFiles != null)
+        {
+            foreach (string f in doc.IgnoredFiles)
+                if (!string.IsNullOrWhiteSpace(f)) removed.Add(NormalizeRelative(f));
+        }
+        if (sessionIgnored != null)
+        {
+            foreach (string f in sessionIgnored)
+                if (!string.IsNullOrWhiteSpace(f)) removed.Add(NormalizeRelative(f));
+        }
+
+        foreach (string file in Directory.EnumerateFiles(projectDir, "*.*", SearchOption.AllDirectories))
+        {
+            string rel = Path.GetRelativePath(projectDir, file);
+            if (rel.StartsWith(CacheFolderName + Path.DirectorySeparatorChar, StringComparison.OrdinalIgnoreCase)
+                || rel.StartsWith(CacheFolderName + "/", StringComparison.OrdinalIgnoreCase))
+                continue;
+            if (rel.Equals(ManifestFileName, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            var type = ClassifyFile(file);
+            if (!type.HasValue) continue;
+
+            string norm = NormalizeRelative(rel);
+            if (tracked.Contains(norm)) continue;
+
+            long size = 0;
+            try { size = new FileInfo(file).Length; } catch { }
+            results.Add(new UnreferencedMediaFile(norm, Path.GetFullPath(file), size, type.Value, removed.Contains(norm)));
+        }
+
+        results.Sort((a, b) => string.Compare(a.RelativePath, b.RelativePath, StringComparison.OrdinalIgnoreCase));
+        return results;
+    }
+
+    public static void MoveToRecycleBin(string fullPath)
+    {
+        Microsoft.VisualBasic.FileIO.FileSystem.DeleteFile(
+            fullPath,
+            Microsoft.VisualBasic.FileIO.UIOption.OnlyErrorDialogs,
+            Microsoft.VisualBasic.FileIO.RecycleOption.SendToRecycleBin);
+    }
+
+    /// <summary>
+    /// Moves selected unreferenced files to Recycle Bin (never deletes files still referenced by doc.Items)
+    /// and cleans their entries from IgnoredFiles.
+    /// </summary>
+    public static (int DeletedCount, long FreedBytes, List<string> Failures) CleanUnreferencedFiles(
+        string projectDir,
+        BoardDocument doc,
+        IEnumerable<string> relativePaths,
+        ISet<string>? sessionIgnored = null,
+        Action<string>? recycleAction = null)
+    {
+        recycleAction ??= MoveToRecycleBin;
+        var tracked = new HashSet<string>(
+            doc.Items
+                .Where(i => !string.IsNullOrWhiteSpace(i.File))
+                .Select(i => NormalizeRelative(i.File)),
+            StringComparer.OrdinalIgnoreCase);
+
+        int deleted = 0;
+        long freed = 0;
+        var failures = new List<string>();
+        string fullProject = Path.GetFullPath(projectDir).TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+
+        foreach (string rawRel in relativePaths.Distinct(StringComparer.OrdinalIgnoreCase))
+        {
+            string norm = NormalizeRelative(rawRel);
+            if (string.IsNullOrWhiteSpace(norm) || tracked.Contains(norm))
+                continue;
+
+            string full = Path.GetFullPath(Path.Combine(projectDir, norm));
+            if (!full.StartsWith(fullProject, StringComparison.OrdinalIgnoreCase))
+                continue;
+
+            if (!File.Exists(full))
+            {
+                doc.IgnoredFiles.RemoveAll(f => string.Equals(NormalizeRelative(f), norm, StringComparison.OrdinalIgnoreCase));
+                sessionIgnored?.Remove(norm);
+                continue;
+            }
+
+            try
+            {
+                long size = new FileInfo(full).Length;
+                recycleAction(full);
+                deleted++;
+                freed += size;
+                doc.IgnoredFiles.RemoveAll(f => string.Equals(NormalizeRelative(f), norm, StringComparison.OrdinalIgnoreCase));
+                sessionIgnored?.Remove(norm);
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"{norm}: {ex.Message}");
+            }
+        }
+
+        return (deleted, freed, failures);
+    }
+
     public static string NormalizeRelative(string rel) => rel.Replace('\\', '/');
 
     /// <summary>

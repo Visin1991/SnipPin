@@ -1275,6 +1275,7 @@ public partial class BoardWindow : Window
             menu.Items.Add(bgMenu);
             menu.Items.Add(new Separator());
             menu.Items.Add(Item("刷新目录检测新增文件", () => SyncFolderChanges(isManualRefresh: true)));
+            menu.Items.Add(Item("清理未引用文件...", CleanupUnreferencedInteractive));
             menu.Items.Add(Item("将当前画布另存为新文件夹...", SaveAsNewFolderInteractive));
             menu.Items.Add(Item("打开工程文件夹", () => Process.Start("explorer.exe", _projectDir)));
         }
@@ -1534,6 +1535,8 @@ public partial class BoardWindow : Window
         UpdateStatusText();
         UpdateVideoScrubber();
         Surface.InvalidateVisual();
+        if (!deleteFiles && removedFiles.Count > 0)
+            ShowToast("已从画布移除（保留源文件，可在 文件 → 清理未引用文件 中整理）");
         DiagnosticLog.Info("Board", $"RemoveSelected deleteFiles={deleteFiles} count={targets.Count} files=[{string.Join(", ", removedFiles.Take(10))}] ignoredTotal={_doc.IgnoredFiles.Count}");
     }
 
@@ -2590,6 +2593,44 @@ public partial class BoardWindow : Window
     }
 
     private void OpenLogFolder_Click(object sender, RoutedEventArgs e) => DiagnosticLog.OpenLogDirectory();
+
+    private void CleanupUnreferenced_Click(object sender, RoutedEventArgs e) => CleanupUnreferencedInteractive();
+
+    private void CleanupUnreferencedInteractive()
+    {
+        if (string.IsNullOrEmpty(_projectDir)) return;
+        SaveNow();
+        var unused = BoardStorageService.FindUnreferencedMediaFiles(_projectDir, _doc, _sessionIgnoredFiles);
+        DiagnosticLog.Info("Cleanup", $"Scan project='{_projectDir}' unreferencedCount={unused.Count}");
+        if (unused.Count == 0)
+        {
+            MessageBox.Show(this, "当前工程目录很干净，没有发现未引用的素材文件。", "清理未引用文件", MessageBoxButton.OK, MessageBoxImage.Information);
+            return;
+        }
+
+        var dlg = new CleanupFilesDialog(unused) { Owner = this };
+        if (dlg.ShowDialog() != true || dlg.SelectedRelativePaths.Count == 0)
+            return;
+
+        var (deleted, freed, failures) = BoardStorageService.CleanUnreferencedFiles(
+            _projectDir, _doc, dlg.SelectedRelativePaths, _sessionIgnoredFiles);
+        SaveNow();
+        DiagnosticLog.Info("Cleanup", $"MovedToRecycleBin deleted={deleted} freedBytes={freed} failures={failures.Count}");
+
+        string msg = $"已将 {deleted} 个未引用文件移入回收站（释放 {CleanupFilesDialog.FormatBytes(freed)}）";
+        if (failures.Count > 0)
+        {
+            MessageBox.Show(this,
+                $"{msg}\n\n以下文件清理失败：\n" + string.Join("\n", failures.Take(10)),
+                "清理未引用文件",
+                MessageBoxButton.OK,
+                MessageBoxImage.Warning);
+        }
+        else
+        {
+            ShowToast(msg);
+        }
+    }
 
     private void ExportZip_Click(object sender, RoutedEventArgs e)
     {
