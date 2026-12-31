@@ -97,7 +97,18 @@
                         <TextBlock Style="{StaticResource SectionLabel}" Text="启动与托盘" Margin="0,4,0,6"/>
                         <CheckBox x:Name="ChkStartWithWindows" Content="开机自动启动"/>
                         <CheckBox x:Name="ChkShowTrayTips" Content="显示系统托盘气泡提示"/>
-                        <CheckBox x:Name="ChkLeftClickSnip" Content="左键单击托盘图标直接截图（取消则为双击）"/>
+                        <Grid Margin="0,4,0,6">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="150"/>
+                                <ColumnDefinition Width="230"/>
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource FieldLabel}" Text="左键单击托盘图标"/>
+                            <ComboBox x:Name="CmbTrayLeftClick" Grid.Column="1" Height="28" VerticalContentAlignment="Center">
+                                <ComboBoxItem Content="打开参考画布（默认）" Tag="OpenBoard"/>
+                                <ComboBoxItem Content="直接进入截图" Tag="Snip"/>
+                                <ComboBoxItem Content="无动作（双击截图）" Tag="None"/>
+                            </ComboBox>
+                        </Grid>
                         <StackPanel Orientation="Horizontal" Margin="0,4,0,2">
                             <CheckBox x:Name="ChkAutoCheckUpdates" Content="启动时自动检查 GitHub Releases 更新" VerticalAlignment="Center" Margin="0,0,14,0"/>
                             <Button Content="立即检查更新" Style="{StaticResource SecondaryBtn}" Padding="10,3" Click="CheckUpdate_Click"/>

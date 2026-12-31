@@ -12,6 +12,13 @@ public enum PinDoubleClickAction
     CopyAndClose = 3
 }
 
+public enum TrayLeftClickAction
+{
+    OpenBoard = 0,
+    Snip = 1,
+    None = 2
+}
+
 public enum ColorFormatMode
 {
     Hex = 0,
@@ -98,7 +105,7 @@ public sealed class AppConfig
     // General
     public bool StartWithWindows { get; set; } = false;
     public bool ShowTrayNotifications { get; set; } = true;
-    public bool LeftClickTrayToSnip { get; set; } = true;
+    public TrayLeftClickAction TrayLeftClickAction { get; set; } = TrayLeftClickAction.OpenBoard;
 
     // Updates
     public bool AutoCheckUpdates { get; set; } = true;

@@ -80,12 +80,20 @@ public sealed class TrayService : IDisposable
 
         _notifyIcon.MouseClick += (_, e) =>
         {
-            if (e.Button == MouseButtons.Left && _configService.Config.LeftClickTrayToSnip)
-                _onSnip();
+            if (e.Button != MouseButtons.Left) return;
+            switch (_configService.Config.TrayLeftClickAction)
+            {
+                case TrayLeftClickAction.OpenBoard:
+                    _onOpenBoard(null);
+                    break;
+                case TrayLeftClickAction.Snip:
+                    _onSnip();
+                    break;
+            }
         };
         _notifyIcon.MouseDoubleClick += (_, e) =>
         {
-            if (e.Button == MouseButtons.Left && !_configService.Config.LeftClickTrayToSnip)
+            if (e.Button == MouseButtons.Left && _configService.Config.TrayLeftClickAction == TrayLeftClickAction.None)
                 _onSnip();
         };
 

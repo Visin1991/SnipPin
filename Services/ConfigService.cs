@@ -53,6 +53,8 @@ public sealed class ConfigService
     private static void Normalize(AppConfig cfg)
     {
         cfg.MaskOpacity = Math.Clamp(cfg.MaskOpacity, 0.1, 0.85);
+        if (!Enum.IsDefined(cfg.TrayLeftClickAction))
+            cfg.TrayLeftClickAction = TrayLeftClickAction.OpenBoard;
         cfg.JpegQuality = Math.Clamp(cfg.JpegQuality, 30, 100);
         cfg.MaxHistoryCount = Math.Clamp(cfg.MaxHistoryCount, 3, 50);
         cfg.DefaultStrokeWidth = Math.Clamp(cfg.DefaultStrokeWidth, 1.0, 24.0);

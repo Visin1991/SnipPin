@@ -41,7 +41,7 @@ public partial class SettingsWindow : Window
     {
         ChkStartWithWindows.IsChecked = c.StartWithWindows;
         ChkShowTrayTips.IsChecked = c.ShowTrayNotifications;
-        ChkLeftClickSnip.IsChecked = c.LeftClickTrayToSnip;
+        SelectComboByTag(CmbTrayLeftClick, c.TrayLeftClickAction.ToString());
         ChkAutoCheckUpdates.IsChecked = c.AutoCheckUpdates;
         TxtSaveDir.Text = c.SaveDirectory;
         TxtFilePattern.Text = c.FileNamePattern;
@@ -167,7 +167,7 @@ public partial class SettingsWindow : Window
         {
             StartWithWindows = ChkStartWithWindows.IsChecked == true,
             ShowTrayNotifications = ChkShowTrayTips.IsChecked == true,
-            LeftClickTrayToSnip = ChkLeftClickSnip.IsChecked == true,
+            TrayLeftClickAction = Enum.TryParse<TrayLeftClickAction>(GetSelectedTag(CmbTrayLeftClick), out var tlca) ? tlca : TrayLeftClickAction.OpenBoard,
             AutoCheckUpdates = ChkAutoCheckUpdates.IsChecked == true,
             IgnoredUpdateVersion = _configService.Config.IgnoredUpdateVersion,
             UpdateRepoOwner = _configService.Config.UpdateRepoOwner,
