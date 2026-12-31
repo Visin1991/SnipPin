@@ -56,6 +56,10 @@ public partial class BoardWindow : Window
     private Point _resizeStartWorld;
     private bool _draggingVideoSlider;
     private bool _updatingNoteBar;
+    private bool _isPasting;
+    private uint _lastPasteSeq;
+    private long _lastPasteDoneTick;
+    private const long PasteDuplicateCooldownMs = 300;
     private enum EditorMode { Note, Caption, GroupTitle, NoteDirectoryTitle }
 
     private BoardItem? _editingNote;
@@ -812,6 +816,12 @@ public partial class BoardWindow : Window
         bool shift = (Keyboard.Modifiers & ModifierKeys.Shift) != 0;
         var key = e.Key == Key.System ? e.SystemKey : e.Key;
 
+        if (ctrl && key == Key.Z) { e.Handled = true; Undo(); return; }
+        if (ctrl && key == Key.Y) { e.Handled = true; Redo(); return; }
+
+        // Ignore key auto-repeat for one-shot commands (prevents burst Ctrl+V creating multiple copies)
+        if (e.IsRepeat) { e.Handled = true; return; }
+
         if (ctrl && key == Key.O) { e.Handled = true; OpenProjectInteractive(); return; }
         if (ctrl && shift && key == Key.S) { e.Handled = true; SaveAsNewFolderInteractive(); return; }
         if (ctrl && key == Key.I) { e.Handled = true; ImportFiles_Click(this, new RoutedEventArgs()); return; }
@@ -819,8 +829,6 @@ public partial class BoardWindow : Window
         if (ctrl && key == Key.V) { e.Handled = true; PasteFromClipboard(); return; }
         if (ctrl && key == Key.C) { e.Handled = true; CopySelectedToClipboard(); return; }
         if (ctrl && key == Key.S) { e.Handled = true; SaveNow(); ShowToast("已保存工程"); return; }
-        if (ctrl && key == Key.Z) { e.Handled = true; Undo(); return; }
-        if (ctrl && key == Key.Y) { e.Handled = true; Redo(); return; }
         if (ctrl && key == Key.A) { e.Handled = true; Surface.SetSelection(new HashSet<string>(_doc.Items.Select(i => i.Id))); return; }
 
         if (key == Key.F2) { e.Handled = true; EditCaptionSelected(); return; }
@@ -1562,56 +1570,84 @@ public partial class BoardWindow : Window
 
     private void PasteFromClipboard()
     {
-        var center = Surface.ScreenToWorld(new Point(Surface.ActualWidth * 0.5, Surface.ActualHeight * 0.5));
-        if (Clipboard.ContainsFileDropList())
-        {
-            int idx = 0;
-            foreach (string? f in Clipboard.GetFileDropList())
-            {
-                if (!string.IsNullOrEmpty(f) && File.Exists(f))
-                    AddMediaFile(f, new Point(center.X + idx * 24, center.Y + idx * 24));
-                idx++;
-            }
+        if (_isPasting) return;
+        uint seq = Win32.GetClipboardSequenceNumber();
+        long now = Environment.TickCount64;
+        // Suppress key-bounce / queued burst pastes of the exact same clipboard snapshot
+        if (seq != 0 && seq == _lastPasteSeq && now - _lastPasteDoneTick < PasteDuplicateCooldownMs)
             return;
-        }
-        if (Clipboard.ContainsImage())
+
+        _isPasting = true;
+        bool pasted = false;
+        try
         {
-            var img = Clipboard.GetImage();
-            if (img != null)
+            var center = Surface.ScreenToWorld(new Point(Surface.ActualWidth * 0.5, Surface.ActualHeight * 0.5));
+            if (Clipboard.ContainsFileDropList())
             {
-                var wb = new WriteableBitmap(img);
-                wb.Freeze();
-                AddBitmapFromSnip(wb, "Paste");
-            }
-            return;
-        }
-        if (Clipboard.ContainsText())
-        {
-            string txt = Clipboard.GetText().Trim();
-            if (ColorHelper.TryParseColor(txt, out var col))
-            {
-                PushUndo();
-                var item = new BoardItem
+                var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                int idx = 0;
+                foreach (string? f in Clipboard.GetFileDropList())
                 {
-                    Type = BoardItemType.Color,
-                    ColorHex = ColorHelper.Format(col, ColorFormatMode.Hex),
-                    X = center.X - 110,
-                    Y = center.Y - 56,
-                    Width = 220,
-                    Height = 112,
-                    ZIndex = BoardStorageService.NextZIndex(_doc)
-                };
-                _doc.Items.Add(item);
-                Surface.SetSelection(new HashSet<string> { item.Id });
-                MarkDirty();
-                UpdateStatusText();
-                Surface.InvalidateVisual();
+                    if (string.IsNullOrEmpty(f) || !File.Exists(f)) continue;
+                    string full = Path.GetFullPath(f);
+                    if (!seen.Add(full)) continue;
+                    AddMediaFile(full, new Point(center.X + idx * 24, center.Y + idx * 24));
+                    idx++;
+                }
+                pasted = idx > 0;
                 return;
             }
-            if (!string.IsNullOrWhiteSpace(txt))
+            if (Clipboard.ContainsImage())
             {
-                CreateNoteAt(new Point(center.X - 140, center.Y - 70), txt);
+                var img = Clipboard.GetImage();
+                if (img != null)
+                {
+                    var wb = new WriteableBitmap(img);
+                    wb.Freeze();
+                    AddBitmapFromSnip(wb, "Paste");
+                    pasted = true;
+                }
+                return;
             }
+            if (Clipboard.ContainsText())
+            {
+                string txt = Clipboard.GetText().Trim();
+                if (ColorHelper.TryParseColor(txt, out var col))
+                {
+                    PushUndo();
+                    var item = new BoardItem
+                    {
+                        Type = BoardItemType.Color,
+                        ColorHex = ColorHelper.Format(col, ColorFormatMode.Hex),
+                        X = center.X - 110,
+                        Y = center.Y - 56,
+                        Width = 220,
+                        Height = 112,
+                        ZIndex = BoardStorageService.NextZIndex(_doc)
+                    };
+                    _doc.Items.Add(item);
+                    Surface.SetSelection(new HashSet<string> { item.Id });
+                    MarkDirty();
+                    UpdateStatusText();
+                    Surface.InvalidateVisual();
+                    pasted = true;
+                    return;
+                }
+                if (!string.IsNullOrWhiteSpace(txt))
+                {
+                    CreateNoteAt(new Point(center.X - 140, center.Y - 70), txt);
+                    pasted = true;
+                }
+            }
+        }
+        finally
+        {
+            if (pasted)
+            {
+                _lastPasteSeq = seq;
+                _lastPasteDoneTick = Environment.TickCount64;
+            }
+            _isPasting = false;
         }
     }
 
