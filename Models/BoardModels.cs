@@ -58,6 +58,8 @@ public sealed class BoardItem
     public string ColorHex { get; set; } = "#FFFDF0";
     public double FontSize { get; set; } = 16.0;
     public bool DarkTheme { get; set; } = false;
+    public bool TextCentered { get; set; } = false; // Center note text horizontally and vertically
+    public bool AutoFitSize { get; set; } = false;  // Auto-size note frame tightly to its text content
 
     // Media playback fields (GIF / Video)
     public bool Loop { get; set; } = true;
@@ -119,6 +121,8 @@ public sealed class BoardItem
         ColorHex = ColorHex,
         FontSize = FontSize,
         DarkTheme = DarkTheme,
+        TextCentered = TextCentered,
+        AutoFitSize = AutoFitSize,
         Loop = Loop,
         Muted = Muted,
         PlaybackRate = PlaybackRate,

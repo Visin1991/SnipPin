@@ -639,6 +639,11 @@ public partial class BoardWindow : Window
             // Media cards keep aspect ratio by default (Shift stretches freely).
             bool freeByDefault = _resizeItem.Type is BoardItemType.Note or BoardItemType.Group;
             bool keepAspect = freeByDefault ? shift : !shift;
+            if (_resizeItem.Type == BoardItemType.Note && _resizeItem.AutoFitSize)
+            {
+                _resizeItem.AutoFitSize = false;
+                UpdateNoteBar();
+            }
             ApplyCornerResize(_resizeItem, _resizeCorner, _resizeStartRect, dx, dy, keepAspect);
             Surface.InvalidateVisual();
             return;
@@ -862,6 +867,38 @@ public partial class BoardWindow : Window
             if (!Surface.SelectedIds.Contains(hit.Id))
                 Surface.SetSelection(new HashSet<string> { hit.Id });
 
+            // Multi-select convenience: 1+ Note(s) + exactly 1 media/color card -> link or unlink directly
+            var selItems = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id)).ToList();
+            var selNotes = selItems.Where(i => i.Type == BoardItemType.Note).ToList();
+            var selTargets = selItems.Where(i => i.Type is not (BoardItemType.Note or BoardItemType.Group)).ToList();
+            if (selNotes.Count >= 1 && selTargets.Count == 1)
+            {
+                var target = selTargets[0];
+                bool allBoundHere = selNotes.All(n => n.BoundParentId == target.Id);
+                if (allBoundHere)
+                {
+                    menu.Items.Add(Item(selNotes.Count == 1 ? "解除便签绑定" : $"解除 {selNotes.Count} 个便签绑定", () =>
+                    {
+                        PushUndo();
+                        foreach (var bn in selNotes)
+                        {
+                            bn.BoundParentId = string.Empty;
+                            if (bn.AutoFitSize) ApplyNoteAutoFit(bn);
+                        }
+                        MarkDirty();
+                        UpdateNoteBar();
+                        Surface.InvalidateVisual();
+                        ShowToast("已解除便签绑定");
+                    }));
+                }
+                else
+                {
+                    menu.Items.Add(Item(selNotes.Count == 1 ? "将便签绑定到此素材" : $"将 {selNotes.Count} 个便签绑定到此素材",
+                        () => BindNotesToTarget(selNotes, target)));
+                }
+                menu.Items.Add(new Separator());
+            }
+
             if (hit.Missing)
             {
                 menu.Items.Add(Item("重新定位缺失素材...", () => RelinkItem(hit)));
@@ -944,6 +981,17 @@ public partial class BoardWindow : Window
                         tcMenu.Items.Add(mi);
                     }
                     menu.Items.Add(tcMenu);
+
+                    var targetNotes = _doc.Items.Where(i => Surface.SelectedIds.Contains(i.Id) && i.Type == BoardItemType.Note).ToList();
+                    if (targetNotes.Count == 0) targetNotes.Add(hit);
+
+                    var miCenter = new MenuItem { Header = "文字居中", IsCheckable = true, IsChecked = hit.TextCentered };
+                    miCenter.Click += (_, _) => SetNotesCentered(targetNotes, !hit.TextCentered);
+                    menu.Items.Add(miCenter);
+
+                    var miAutoFit = new MenuItem { Header = "自适应文字大小", IsCheckable = true, IsChecked = hit.AutoFitSize };
+                    miAutoFit.Click += (_, _) => SetNotesAutoFit(targetNotes, !hit.AutoFitSize);
+                    menu.Items.Add(miAutoFit);
 
                     menu.Items.Add(Item(hit.DarkTheme ? "切换亮色便签" : "切换深色便签", () => { PushUndo(); hit.DarkTheme = !hit.DarkTheme; MarkDirty(); UpdateNoteBar(); Surface.InvalidateVisual(); }));
 
@@ -1654,6 +1702,8 @@ public partial class BoardWindow : Window
                     break;
                 default:
                     _editingNote.Text = TxtNoteInput.Text;
+                    if (_editingNote.Type == BoardItemType.Note && _editingNote.AutoFitSize)
+                        ApplyNoteAutoFit(_editingNote);
                     break;
             }
             MarkDirty();
@@ -1811,6 +1861,8 @@ public partial class BoardWindow : Window
                         }
                     }
                     CmbNoteSize.SelectedItem = match;
+                    BtnNoteCenter.IsChecked = sel.TextCentered;
+                    BtnNoteAutoFit.IsChecked = sel.AutoFitSize;
                     BtnNoteTheme.Content = sel.DarkTheme ? "暗底" : "亮底";
                     BtnNoteUnbind.Visibility = !string.IsNullOrEmpty(sel.BoundParentId) && _doc.Items.Any(p => p.Id == sel.BoundParentId)
                         ? Visibility.Visible
@@ -1859,9 +1911,78 @@ public partial class BoardWindow : Window
     {
         PushUndo();
         note.FontSize = Math.Clamp(size, 10, 72);
+        if (note.AutoFitSize) ApplyNoteAutoFit(note);
         MarkDirty();
         UpdateNoteBar();
         Surface.InvalidateVisual();
+    }
+
+    private void ApplyNoteAutoFit(BoardItem note)
+    {
+        bool isBound = !string.IsNullOrEmpty(note.BoundParentId) && _doc.Items.Any(p => p.Id == note.BoundParentId);
+        var size = Controls.BoardCanvasSurface.MeasureNoteAutoSize(note, isBound);
+        double oldCenterX = note.X + note.Width * 0.5;
+        double oldBottom = note.Y + note.Height;
+        note.Width = size.Width;
+        note.Height = size.Height;
+        if (isBound)
+        {
+            // Keep bound head-notes centered horizontally and anchored flush above their parent card
+            note.X = oldCenterX - size.Width * 0.5;
+            note.Y = oldBottom - size.Height;
+        }
+        else if (note.TextCentered)
+        {
+            note.X = oldCenterX - size.Width * 0.5;
+        }
+    }
+
+    private void BindNotesToTarget(IReadOnlyList<BoardItem> notes, BoardItem target)
+    {
+        PushUndo();
+        foreach (var note in notes)
+        {
+            note.BoundParentId = target.Id;
+            if (note.AutoFitSize) ApplyNoteAutoFit(note);
+        }
+        MarkDirty();
+        UpdateNoteBar();
+        Surface.InvalidateVisual();
+        ShowToast(notes.Count == 1 ? "已将便签绑定到此素材" : $"已将 {notes.Count} 个便签绑定到此素材");
+    }
+
+    private void SetNotesCentered(IReadOnlyList<BoardItem> notes, bool centered)
+    {
+        PushUndo();
+        foreach (var n in notes) n.TextCentered = centered;
+        MarkDirty();
+        UpdateNoteBar();
+        Surface.InvalidateVisual();
+    }
+
+    private void SetNotesAutoFit(IReadOnlyList<BoardItem> notes, bool autoFit)
+    {
+        PushUndo();
+        foreach (var n in notes)
+        {
+            n.AutoFitSize = autoFit;
+            if (autoFit) ApplyNoteAutoFit(n);
+        }
+        MarkDirty();
+        UpdateNoteBar();
+        Surface.InvalidateVisual();
+    }
+
+    private void NoteCenterToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var n = GetSelectedSingleNote();
+        if (n != null) SetNotesCentered(new[] { n }, BtnNoteCenter.IsChecked == true);
+    }
+
+    private void NoteAutoFitToggle_Click(object sender, RoutedEventArgs e)
+    {
+        var n = GetSelectedSingleNote();
+        if (n != null) SetNotesAutoFit(new[] { n }, BtnNoteAutoFit.IsChecked == true);
     }
 
     private void SetNoteTextColor(BoardItem note, string hex)

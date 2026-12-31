@@ -430,6 +430,27 @@ public sealed class BoardCanvasSurface : FrameworkElement
         DrawCenteredText(dc, $"素材缺失\n{name}\n(右键重定位)", Math.Clamp(13 / zoom, 9, 22), Color.FromRgb(255, 186, 178), r);
     }
 
+    public static Size MeasureNoteAutoSize(BoardItem item, bool isBound)
+    {
+        string text = string.IsNullOrWhiteSpace(item.Text) ? "(双击编辑便签)" : item.Text;
+        var ft = new FormattedText(
+            text,
+            CultureInfo.CurrentUICulture,
+            FlowDirection.LeftToRight,
+            new Typeface("Microsoft YaHei UI"),
+            Math.Clamp(item.FontSize, 10, 72),
+            Brushes.White,
+            1.0)
+        {
+            MaxTextWidth = 800
+        };
+        double padX = isBound ? 20 : 16;
+        double padY = 10;
+        double w = Math.Max(64, Math.Ceiling(ft.Width) + padX * 2);
+        double h = Math.Max(38, Math.Ceiling(ft.Height) + padY * 2);
+        return new Size(w, h);
+    }
+
     private void DrawNoteCard(DrawingContext dc, BoardItem item, Rect r)
     {
         var bg = item.DarkTheme ? Color.FromRgb(36, 39, 48) : Color.FromRgb(255, 250, 220);
@@ -442,11 +463,12 @@ public sealed class BoardCanvasSurface : FrameworkElement
             ? Color.FromArgb(190, 58, 141, 255)
             : (item.DarkTheme ? Color.FromRgb(74, 82, 98) : Color.FromRgb(226, 212, 152));
         var bgBrush = new SolidColorBrush(bg);
-        var borderPen = new Pen(new SolidColorBrush(border), isBound ? 1.5 : 1.5);
+        var borderPen = new Pen(new SolidColorBrush(border), 1.5);
         bgBrush.Freeze(); borderPen.Freeze();
         dc.DrawRoundedRectangle(bgBrush, borderPen, r, 6, 6);
 
         string text = string.IsNullOrWhiteSpace(item.Text) ? "(双击编辑便签)" : item.Text;
+        double maxTextW = Math.Max(20, r.Width - 24);
         var ft = new FormattedText(
             text,
             CultureInfo.CurrentUICulture,
@@ -456,17 +478,21 @@ public sealed class BoardCanvasSurface : FrameworkElement
             new SolidColorBrush(fg),
             1.0)
         {
-            MaxTextWidth = Math.Max(20, r.Width - 24),
-            MaxTextHeight = Math.Max(20, r.Height - 20),
+            MaxTextWidth = maxTextW,
+            MaxTextHeight = Math.Max(20, r.Height - 16),
+            TextAlignment = item.TextCentered ? TextAlignment.Center : TextAlignment.Left,
             Trimming = TextTrimming.CharacterEllipsis
         };
-        dc.DrawText(ft, new Point(r.X + 12, r.Y + 10));
+        double originY = item.TextCentered
+            ? r.Y + Math.Max(6, (r.Height - ft.Height) * 0.5)
+            : r.Y + 10;
+        dc.DrawText(ft, new Point(r.X + 12, originY));
 
         if (isBound)
         {
             var dotBrush = new SolidColorBrush(Color.FromRgb(58, 141, 255));
             dotBrush.Freeze();
-            dc.DrawEllipse(dotBrush, null, new Point(r.Right - 10, r.Top + 10), 3.4, 3.4);
+            dc.DrawEllipse(dotBrush, null, new Point(r.Right - 9, r.Top + 9), 3.4, 3.4);
         }
     }
 

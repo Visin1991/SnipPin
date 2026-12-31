@@ -53,6 +53,37 @@
             </Setter>
         </Style>
 
+        <!-- Compact toggle button inside NoteBar -->
+        <Style x:Key="NoteBarToggle" TargetType="ToggleButton">
+            <Setter Property="Height" Value="24"/>
+            <Setter Property="Padding" Value="8,0"/>
+            <Setter Property="Margin" Value="2,0"/>
+            <Setter Property="Background" Value="#1EFFFFFF"/>
+            <Setter Property="Foreground" Value="#E6ECF5"/>
+            <Setter Property="BorderThickness" Value="0"/>
+            <Setter Property="FontSize" Value="12"/>
+            <Setter Property="Cursor" Value="Hand"/>
+            <Setter Property="Focusable" Value="False"/>
+            <Setter Property="Template">
+                <Setter.Value>
+                    <ControlTemplate TargetType="ToggleButton">
+                        <Border x:Name="Bd" Background="{TemplateBinding Background}" CornerRadius="5" Padding="{TemplateBinding Padding}">
+                            <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                        </Border>
+                        <ControlTemplate.Triggers>
+                            <Trigger Property="IsMouseOver" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#34FFFFFF"/>
+                            </Trigger>
+                            <Trigger Property="IsChecked" Value="True">
+                                <Setter TargetName="Bd" Property="Background" Value="#2A8CFF"/>
+                                <Setter Property="Foreground" Value="White"/>
+                            </Trigger>
+                        </ControlTemplate.Triggers>
+                    </ControlTemplate>
+                </Setter.Value>
+            </Setter>
+        </Style>
+
         <!-- Circular/rounded swatch button inside NoteBar -->
         <Style x:Key="NoteSwatchBtn" TargetType="Button">
             <Setter Property="Width" Value="18"/>
@@ -506,6 +537,8 @@
                             <Button Style="{StaticResource NoteSwatchBtn}" Background="#242830" Tag="#242830" Click="NoteColorSwatch_Click" ToolTip="深灰"/>
                         </StackPanel>
                         <Rectangle Width="1" Height="16" Fill="#30FFFFFF" Margin="7,0"/>
+                        <ToggleButton x:Name="BtnNoteCenter" Style="{StaticResource NoteBarToggle}" Content="居中" Click="NoteCenterToggle_Click" ToolTip="水平与垂直居中对齐文字"/>
+                        <ToggleButton x:Name="BtnNoteAutoFit" Style="{StaticResource NoteBarToggle}" Content="自适应" Click="NoteAutoFitToggle_Click" ToolTip="文字框自动贴合文字大小"/>
                         <Button x:Name="BtnNoteTheme" Style="{StaticResource BarBtn}" Height="24" Padding="8,0" Content="亮/暗" Click="NoteThemeToggle_Click" ToolTip="切换亮色 / 深色便签底色"/>
                         <Button Style="{StaticResource BarBtn}" Padding="8,0" Height="24" Content="目录标题"
                                 Click="NoteDirectoryRename_Click" ToolTip="设置便签在画布目录中的显示标题（留空则使用首行）"/>
